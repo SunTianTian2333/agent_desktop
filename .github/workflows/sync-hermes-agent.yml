@@ -60,14 +60,11 @@ jobs:
           - windows-latest
         include:
           - os: ubuntu-latest
-            dist_script: dist:linux
-            artifact_pattern: release/*.AppImage
+            dist_script: builder -- --linux AppImage
           - os: macos-latest
-            dist_script: dist:mac:dmg
-            artifact_pattern: release/*.dmg
+            dist_script: builder -- --mac
           - os: windows-latest
-            dist_script: dist:win:nsis
-            artifact_pattern: release/*.exe
+            dist_script: builder -- --win
     runs-on: ${{ matrix.os }}
     concurrency:
       group: desktop-build-${{ matrix.os }}
@@ -107,6 +104,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set +e
           VERSION=$(node -p "require('./apps/desktop/package.json').version")
           TAG_NAME="desktop-v${VERSION}"
 
@@ -115,6 +113,5 @@ jobs:
               --title "$TAG_NAME" \
               --notes "Auto build $(date -u +'%Y-%m-%d')"
 
-          for file in apps/desktop/release/*; do
-            [ -f "$file" ] && gh release upload "$TAG_NAME" "$file" --clobber
-          done
+          find apps/desktop/release -maxdepth 1 -type f -exec \
+            gh release upload "$TAG_NAME" {} --clobber \;
