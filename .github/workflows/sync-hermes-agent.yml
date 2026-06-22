@@ -1,56 +1,47 @@
-name: Daily sync and build
+name: Build desktop app
 
 on:
-  schedule:
-    - cron: '0 2 * * *'
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  sync:
-    runs-on: ubuntu-latest
-    outputs:
-      has_new_commits: ${{ steps.check.outputs.has_new_commits }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Fetch source repo
-        run: |
-          git remote add source https://github.com/jiawenyao401/hermes-agent.git
-          git fetch source custom/20260616_transform
-
-      - name: Check for new commits
-        id: check
-        run: |
-          BEHIND=$(git rev-list --count main..source/custom/20260616_transform 2>/dev/null || echo "0")
-          echo "has_new_commits=$([ "$BEHIND" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      - name: Merge source and push
-        if: steps.check.outputs.has_new_commits == 'true'
-        run: |
-          git config user.name "hermes-agent-sync[bot]"
-          git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
-
-          # Stage merge but don't commit — so we can exclude source workflow files
-          git merge --no-commit source/custom/20260616_transform --allow-unrelated-histories
-
-          # Fully purge .github/workflows/ from the staged merge and working tree,
-          # then restore our own. This discards any workflow files the source brings.
-          git reset HEAD -- .github/workflows/
-          git checkout HEAD -- .github/workflows/
-          git clean -fd .github/workflows/
-
-          git commit --no-edit
-          git push origin main
+  # sync job removed — no longer syncing from hermes-agent
+  # sync:
+  #   runs-on: ubuntu-latest
+  #   outputs:
+  #     has_new_commits: ${{ steps.check.outputs.has_new_commits }}
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #       with:
+  #         ref: main
+  #         fetch-depth: 0
+  #     - name: Fetch source repo
+  #       run: |
+  #         git remote add source https://github.com/jiawenyao401/hermes-agent.git
+  #         git fetch source custom/20260616_transform
+  #     - name: Check for new commits
+  #       id: check
+  #       run: |
+  #         BEHIND=$(git rev-list --count main..source/custom/20260616_transform 2>/dev/null || echo "0")
+  #         echo "has_new_commits=$([ "$BEHIND" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+  #     - name: Merge source and push
+  #       if: steps.check.outputs.has_new_commits == 'true'
+  #       run: |
+  #         git config user.name "hermes-agent-sync[bot]"
+  #         git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
+  #         git merge --no-commit source/custom/20260616_transform --allow-unrelated-histories
+  #         git reset HEAD -- .github/workflows/
+  #         git checkout HEAD -- .github/workflows/
+  #         git clean -fd .github/workflows/
+  #         git commit --no-edit
+  #         git push origin main
 
   build:
-    if: always()
-    needs: sync
     strategy:
       fail-fast: false
       matrix:
@@ -91,7 +82,7 @@ jobs:
           TOKEN=$(curl -s "$GATEWAY_URL" | grep -o 'window.__HERMES_SESSION_TOKEN__="[^"]*"' | sed 's/window.__HERMES_SESSION_TOKEN__="//;s/"//')
           [ -z "$TOKEN" ] && echo "FAILED: could not fetch session token from $GATEWAY_URL" && exit 1
           echo "Fetched token: ${TOKEN}"
-          sed -i.bak "s|url: 'http://192.168.1.100:9119'|url: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
+          sed -i.bak "s|url: '[^']*'|url: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
           sed -i.bak "s|token: '[^']*'|token: '${TOKEN}'|" apps/desktop/electron/main.cjs
 
       - name: Build desktop app
