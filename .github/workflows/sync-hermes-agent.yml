@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   sync:
@@ -37,6 +36,10 @@ jobs:
           git config user.name "hermes-agent-sync[bot]"
           git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
           git merge source/custom/20260616_transform --no-edit --allow-unrelated-histories
+
+          # Discard workflow files from source, keep only our own
+          git checkout HEAD^1 -- .github/workflows/ 2>/dev/null || true
+
           git push origin main
 
   build:
