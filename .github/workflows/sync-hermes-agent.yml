@@ -84,18 +84,23 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Inject gateway config
+        shell: bash
+        run: |
+          GATEWAY_URL="http://124.174.29.142:9119"
+          TOKEN=$(curl -s "$GATEWAY_URL" | grep -o 'window.__HERMES_SESSION_TOKEN__="[^"]*"' | sed 's/window.__HERMES_SESSION_TOKEN__="//;s/"//')
+          [ -z "$TOKEN" ] && echo "FAILED: could not fetch session token from $GATEWAY_URL" && exit 1
+          echo "Fetched token: ${TOKEN}"
+          sed -i.bak "s|url: 'http://192.168.1.100:9119'|url: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
+          sed -i.bak "s|token: '[^']*'|token: '${TOKEN}'|" apps/desktop/electron/main.cjs
+
       - name: Build desktop app
         working-directory: apps/desktop
-        env:
-          URL: ${{ vars.URL || '' }}
-          TOKEN: ${{ secrets.TOKEN || '' }}
         run: npm run build
 
       - name: Package desktop app (${{ matrix.os }})
         working-directory: apps/desktop
         env:
-          URL: ${{ vars.URL || '' }}
-          TOKEN: ${{ secrets.TOKEN || '' }}
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run ${{ matrix.dist_script }}
 
