@@ -197,6 +197,16 @@ function GroupHarness({ message }: { message: ThreadMessage }) {
   )
 }
 
+const dismissButtonName = /^(Dismiss|关闭)$/
+
+function findDismissButton() {
+  return screen.findByRole('button', { name: dismissButtonName })
+}
+
+function queryDismissButton() {
+  return screen.queryByRole('button', { name: dismissButtonName })
+}
+
 beforeEach(() => {
   clearAllPrompts()
   $activeSessionId.set('sess-1')
@@ -240,14 +250,14 @@ describe('flat tool list approval surfacing', () => {
   it('lets completed tool rows be dismissed', async () => {
     const { container } = render(<GroupHarness message={completedOnlyMessage()} />)
 
-    const dismiss = await screen.findByLabelText('Dismiss')
+    const dismiss = await findDismissButton()
 
     expect(container.querySelectorAll('[data-slot="tool-block"]').length).toBeGreaterThan(1)
 
     fireEvent.click(dismiss)
 
     await waitFor(() => {
-      expect(screen.queryByLabelText('Dismiss')).toBeNull()
+      expect(queryDismissButton()).toBeNull()
     })
   })
 
@@ -258,10 +268,10 @@ describe('flat tool list approval surfacing', () => {
     // and rendering the same message fresh.
     const first = render(<GroupHarness message={completedOnlyMessage()} />)
 
-    fireEvent.click(await screen.findByLabelText('Dismiss'))
+    fireEvent.click(await findDismissButton())
 
     await waitFor(() => {
-      expect(screen.queryByLabelText('Dismiss')).toBeNull()
+      expect(queryDismissButton()).toBeNull()
     })
 
     first.unmount()
@@ -272,18 +282,18 @@ describe('flat tool list approval surfacing', () => {
       expect(container.querySelectorAll('[data-slot="tool-block"]').length).toBeGreaterThan(0)
     })
 
-    expect(screen.queryByLabelText('Dismiss')).toBeNull()
+    expect(queryDismissButton()).toBeNull()
   })
 
   it('lets failed tool rows be dismissed', async () => {
     render(<GroupHarness message={failedOnlyMessage()} />)
 
-    const dismiss = await screen.findByLabelText('Dismiss')
+    const dismiss = await findDismissButton()
 
     fireEvent.click(dismiss)
 
     await waitFor(() => {
-      expect(screen.queryByLabelText('Dismiss')).toBeNull()
+      expect(queryDismissButton()).toBeNull()
     })
   })
 
@@ -294,6 +304,6 @@ describe('flat tool list approval surfacing', () => {
       expect(container.querySelectorAll('[data-slot="tool-block"]').length).toBeGreaterThan(0)
     })
 
-    expect(screen.queryByLabelText('Dismiss')).toBeNull()
+    expect(queryDismissButton()).toBeNull()
   })
 })

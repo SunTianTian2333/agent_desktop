@@ -521,7 +521,7 @@ export function DesktopController() {
     }
   }, [])
 
-  const { inferenceStatus, statusSnapshot } = useStatusSnapshot(gatewayState, requestGateway)
+  const { inferenceStatus } = useStatusSnapshot(gatewayState, requestGateway)
 
   const updateActiveSessionRuntimeInfo = useCallback(
     (info: { branch?: string; cwd?: string }) => {
@@ -903,7 +903,6 @@ export function DesktopController() {
   })
 
   const { leftStatusbarItems, statusbarItems } = useStatusbarItems({
-    chatOpen,
     commandCenterOpen,
     extraLeftItems: statusbarItemGroups.flat.left,
     extraRightItems: statusbarItemGroups.flat.right,
@@ -913,7 +912,6 @@ export function DesktopController() {
     freshDraftReady,
     openCommandCenterSection,
     requestGateway,
-    statusSnapshot,
     toggleCommandCenter
   })
 

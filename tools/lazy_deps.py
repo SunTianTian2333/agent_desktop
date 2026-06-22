@@ -116,6 +116,11 @@ LAZY_DEPS: dict[str, tuple[str, ...]] = {
     # ─── Image generation backends ─────────────────────────────────────────
     "image.fal": ("fal-client==0.13.1",),
 
+    # ─── Optional plugins ─────────────────────────────────────────────────
+    # MinIO SDK for the opt-in media upload plugin. Kept lazy so ordinary
+    # image/video generation users do not pay the dependency cost.
+    "plugin.minio_media_upload": ("minio==7.2.20",),
+
     # ─── Memory providers ──────────────────────────────────────────────────
     "memory.honcho": ("honcho-ai==2.0.1",),
     "memory.hindsight": ("hindsight-client==0.6.1",),

@@ -41,6 +41,7 @@ import { OverlayView } from '../overlays/overlay-view'
 import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
 import { jobState, jobTitle, STATE_DOT } from './job-state'
+import { resolveCronJobName } from './job-title'
 
 const DEFAULT_DELIVER = 'local'
 
@@ -380,11 +381,13 @@ export function CronView({ onClose, onOpenSession, setStatusbarItemGroup: _setSt
   }
 
   async function handleEditorSave(values: EditorValues) {
+    const name = resolveCronJobName(values.name, values.prompt, values.schedule)
+
     if (editor.mode === 'create') {
       const created = await createCronJob({
         prompt: values.prompt,
         schedule: values.schedule,
-        name: values.name || undefined,
+        name,
         deliver: values.deliver || DEFAULT_DELIVER
       })
 
@@ -394,7 +397,7 @@ export function CronView({ onClose, onOpenSession, setStatusbarItemGroup: _setSt
       const updated = await updateCronJob(editor.job.id, {
         prompt: values.prompt,
         schedule: values.schedule,
-        name: values.name,
+        name,
         deliver: values.deliver
       })
 

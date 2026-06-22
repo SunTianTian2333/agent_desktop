@@ -1,0 +1,9 @@
+name: minio_media_upload
+version: 0.1.0
+description: "Rewrites image_generate/video_generate remote media URLs to MinIO URLs via transform_tool_result."
+author: NousResearch
+hooks:
+  - transform_tool_result
+requires_env:
+  - MINIO_ACCESS_KEY
+  - MINIO_SECRET_KEY

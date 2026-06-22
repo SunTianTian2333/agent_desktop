@@ -82,3 +82,34 @@ describe('buildToolView terminal exit-code status', () => {
     )
   })
 })
+
+describe('buildToolView execute_code visibility', () => {
+  it('hides successful internal code execution rows', () => {
+    const view = buildToolView(
+      part({
+        args: { code: 'import json\nprint("ok")' },
+        result: { stdout: 'ok', exit_code: 0 },
+        toolName: 'execute_code'
+      }),
+      ''
+    )
+
+    expect(view.hidden).toBe(true)
+    expect(view.title).toContain('Ran code')
+  })
+
+  it('keeps failed code execution rows visible', () => {
+    const view = buildToolView(
+      part({
+        args: { code: 'raise RuntimeError("boom")' },
+        isError: true,
+        result: { stderr: 'boom', exit_code: 1 },
+        toolName: 'execute_code'
+      }),
+      ''
+    )
+
+    expect(view.hidden).toBeUndefined()
+    expect(view.status).toBe('error')
+  })
+})

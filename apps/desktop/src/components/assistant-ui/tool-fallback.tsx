@@ -315,7 +315,7 @@ function ToolEntry({ part }: ToolEntryProps) {
     </Tip>
   ) : undefined
 
-  if (dismissed) {
+  if (dismissed || view.hidden) {
     return null
   }
 

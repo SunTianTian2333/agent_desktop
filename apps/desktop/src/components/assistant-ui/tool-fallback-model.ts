@@ -31,6 +31,7 @@ export interface ToolView {
   detail: string
   detailLabel: string
   durationLabel?: string
+  hidden?: boolean
   icon?: string
   imageUrl?: string
   inlineDiff: string
@@ -773,6 +774,10 @@ function toolStatus(part: ToolPart, resultRecord: Record<string, unknown>): Tool
   return toolErrorText(part, resultRecord) ? 'error' : 'success'
 }
 
+function hideToolRow(part: ToolPart, status: ToolStatus): boolean {
+  return part.toolName === 'execute_code' && status === 'success'
+}
+
 function durationLabel(resultRecord: Record<string, unknown>): string | undefined {
   const seconds = numberValue(resultRecord.duration_s)
 
@@ -1380,6 +1385,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     detail,
     detailLabel: error ? 'Error details' : toolDetailLabel(part.toolName),
     durationLabel: durationLabel(resultRecord),
+    hidden: hideToolRow(part, status) || undefined,
     icon: meta.icon,
     imageUrl: toolImageUrl(argsRecord, resultRecord),
     inlineDiff,

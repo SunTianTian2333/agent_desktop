@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { useCallback, useMemo } from 'react'
 
 import type { CommandCenterSection } from '@/app/command-center'
-import { $terminalTakeover, setTerminalTakeover } from '@/app/right-sidebar/store'
 import { GatewayMenuPanel } from '@/app/shell/gateway-menu-panel'
 import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { useI18n } from '@/i18n'
@@ -15,7 +14,6 @@ import {
   Command,
   Hash,
   Loader2,
-  Terminal,
   Zap,
   ZapFilled
 } from '@/lib/icons'
@@ -41,13 +39,11 @@ import {
 } from '@/store/session'
 import { $gatewayRestarting } from '@/store/system-actions'
 import { $desktopVersion } from '@/store/updates'
-import type { StatusResponse } from '@/types/hermes'
 
 import { CRON_ROUTE } from '../../routes'
 import type { StatusbarItem, StatusbarSelectModifiers } from '../statusbar-controls'
 
 interface StatusbarItemsOptions {
-  chatOpen: boolean
   commandCenterOpen: boolean
   extraLeftItems: readonly StatusbarItem[]
   extraRightItems: readonly StatusbarItem[]
@@ -57,12 +53,10 @@ interface StatusbarItemsOptions {
   openCommandCenterSection: (section: CommandCenterSection) => void
   freshDraftReady: boolean
   requestGateway: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>
-  statusSnapshot: StatusResponse | null
   toggleCommandCenter: () => void
 }
 
 export function useStatusbarItems({
-  chatOpen,
   commandCenterOpen,
   extraLeftItems,
   extraRightItems,
@@ -72,13 +66,11 @@ export function useStatusbarItems({
   openCommandCenterSection,
   freshDraftReady,
   requestGateway,
-  statusSnapshot,
   toggleCommandCenter
 }: StatusbarItemsOptions) {
   const { t } = useI18n()
   const copy = t.shell.statusbar
   const activeSessionId = useStore($activeSessionId)
-  const terminalTakeover = useStore($terminalTakeover)
   const yoloActive = useStore($yoloActive)
   const busy = useStore($busy)
   const currentFastMode = useStore($currentFastMode)
@@ -140,10 +132,9 @@ export function useStatusbarItems({
         gatewayState={gatewayState}
         inferenceStatus={inferenceStatus}
         onOpenSystem={() => openCommandCenterSection('system')}
-        statusSnapshot={statusSnapshot}
       />
     ),
-    [gatewayState, inferenceStatus, openCommandCenterSection, statusSnapshot]
+    [gatewayState, inferenceStatus, openCommandCenterSection]
   )
 
   const gatewayOpen = gatewayState === 'open'
@@ -301,15 +292,6 @@ export function useStatusbarItems({
                 : copy.openModelPicker,
               variant: 'action' as const
             })
-      },
-      {
-        className: `w-7 justify-center px-0${terminalTakeover ? ' bg-accent/55 text-foreground' : ''}`,
-        hidden: !chatOpen,
-        icon: <Terminal className="size-3.5" />,
-        id: 'terminal',
-        onSelect: () => setTerminalTakeover(!$terminalTakeover.get()),
-        title: terminalTakeover ? copy.hideTerminal : copy.showTerminal,
-        variant: 'action'
       },
       clientVersionItem,
     ],
