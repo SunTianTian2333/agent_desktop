@@ -35,14 +35,19 @@ jobs:
         run: |
           git config user.name "hermes-agent-sync[bot]"
           git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
-          git merge source/custom/20260616_transform --no-edit --allow-unrelated-histories
 
-          # Discard workflow files from source, keep only our own
-          git checkout HEAD^1 -- .github/workflows/ 2>/dev/null || true
+          # Stage merge but don't commit — so we can exclude source workflow files
+          git merge --no-commit source/custom/20260616_transform --allow-unrelated-histories
 
+          # Restore our own workflow files, discard any from source
+          git checkout HEAD -- .github/workflows/
+
+          git add -A
+          git commit --no-edit
           git push origin main
 
   build:
+    if: always()
     needs: sync
     strategy:
       fail-fast: false
