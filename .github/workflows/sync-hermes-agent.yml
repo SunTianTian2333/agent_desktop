@@ -39,10 +39,12 @@ jobs:
           # Stage merge but don't commit — so we can exclude source workflow files
           git merge --no-commit source/custom/20260616_transform --allow-unrelated-histories
 
-          # Restore our own workflow files, discard any from source
+          # Fully purge .github/workflows/ from the staged merge and working tree,
+          # then restore our own. This discards any workflow files the source brings.
+          git reset HEAD -- .github/workflows/
           git checkout HEAD -- .github/workflows/
+          git clean -fd .github/workflows/
 
-          git add -A
           git commit --no-edit
           git push origin main
 
