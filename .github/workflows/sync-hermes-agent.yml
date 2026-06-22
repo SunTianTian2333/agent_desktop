@@ -1,0 +1,109 @@
+name: Daily sync and build
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      has_new_commits: ${{ steps.check.outputs.has_new_commits }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch source repo
+        run: |
+          git remote add source https://github.com/jiawenyao401/hermes-agent.git
+          git fetch source custom/20260616_transform
+
+      - name: Check for new commits
+        id: check
+        run: |
+          BEHIND=$(git rev-list --count main..source/custom/20260616_transform 2>/dev/null || echo "0")
+          echo "has_new_commits=$([ "$BEHIND" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Merge source and push
+        if: steps.check.outputs.has_new_commits == 'true'
+        run: |
+          git config user.name "hermes-agent-sync[bot]"
+          git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
+          git merge source/custom/20260616_transform --no-edit --allow-unrelated-histories
+          git push origin main
+
+  build:
+    needs: sync
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+        include:
+          - os: ubuntu-latest
+            dist_script: dist:linux
+            artifact_pattern: release/*.AppImage
+          - os: macos-latest
+            dist_script: dist:mac:dmg
+            artifact_pattern: release/*.dmg
+          - os: windows-latest
+            dist_script: dist:win:nsis
+            artifact_pattern: release/*.exe
+    runs-on: ${{ matrix.os }}
+    concurrency:
+      group: desktop-build-${{ matrix.os }}
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build desktop app
+        working-directory: apps/desktop
+        env:
+          URL: ${{ vars.URL || '' }}
+          TOKEN: ${{ secrets.TOKEN || '' }}
+        run: npm run build
+
+      - name: Package desktop app (${{ matrix.os }})
+        working-directory: apps/desktop
+        env:
+          URL: ${{ vars.URL || '' }}
+          TOKEN: ${{ secrets.TOKEN || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run ${{ matrix.dist_script }}
+
+      - name: Upload to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          TAG_NAME="desktop-v${VERSION}"
+
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || \
+            gh release create "$TAG_NAME" \
+              --title "$TAG_NAME" \
+              --notes "Auto build $(date -u +'%Y-%m-%d')"
+
+          for file in apps/desktop/release/*; do
+            [ -f "$file" ] && gh release upload "$TAG_NAME" "$file" --clobber
+          done
