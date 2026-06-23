@@ -75,14 +75,51 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Inject gateway config
+      - name: Inject BFF config
         shell: bash
         run: |
-          GATEWAY_URL="http://115.190.254.114:5001"
-          TOKEN=$(curl -s "$GATEWAY_URL" | grep -o 'window.__HERMES_SESSION_TOKEN__="[^"]*"' | sed 's/window.__HERMES_SESSION_TOKEN__="//;s/"//')
-          [ -z "$TOKEN" ] && echo "FAILED: could not fetch session token from $GATEWAY_URL" && exit 1
-          echo "Fetched token: ${TOKEN}"
-          sed -i.bak "s|DEFAULT_BFF_BASE_URL: '[^']*'|DEFAULT_BFF_BASE_URL: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
+          export BFF_BASE_URL="http://115.190.254.114:5001"
+          node <<'NODE'
+          const fs = require('node:fs')
+
+          const bffBaseUrl = process.env.BFF_BASE_URL
+          new URL(bffBaseUrl)
+
+          const replacements = [
+            {
+              file: 'apps/desktop/electron/main.cjs',
+              from: "const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'",
+              to: `const DEFAULT_BFF_BASE_URL = '${bffBaseUrl}'`
+            },
+            {
+              file: 'apps/desktop/src/app/index.tsx',
+              from: "bffUrl: 'http://192.168.1.101:5001'",
+              to: `bffUrl: '${bffBaseUrl}'`
+            },
+            {
+              file: 'apps/desktop/src/app/settings/gateway-settings.tsx',
+              from: "const DEFAULT_BFF_URL = 'http://192.168.1.101:5001'",
+              to: `const DEFAULT_BFF_URL = '${bffBaseUrl}'`
+            },
+            {
+              file: 'apps/desktop/src/app/settings/gateway-settings.tsx',
+              from: 'placeholder="http://192.168.1.101:5001"',
+              to: `placeholder="${bffBaseUrl}"`
+            }
+          ]
+
+          for (const { file, from, to } of replacements) {
+            const source = fs.readFileSync(file, 'utf8')
+
+            if (!source.includes(from)) {
+              throw new Error(`Could not find expected BFF placeholder in ${file}: ${from}`)
+            }
+
+            fs.writeFileSync(file, source.split(from).join(to))
+          }
+
+          console.log(`Injected BFF base URL: ${bffBaseUrl}`)
+          NODE
 
       - name: Build desktop app
         working-directory: apps/desktop
