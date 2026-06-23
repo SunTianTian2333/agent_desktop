@@ -318,11 +318,9 @@ const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstr
 const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
-const LOCKED_REMOTE_GATEWAY = Object.freeze({
-  authMode: 'token',
-  token: 'L8Xxgc1BClwbD4rMRnD3uktgflgeEbNuNGUkC63Li-w',
-  url: 'http://192.168.1.100:9119'
-})
+const DESKTOP_AUTH_CONFIG_PATH = path.join(app.getPath('userData'), 'auth.json')
+const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'
+const LOCKED_REMOTE_GATEWAY = null
 const DESKTOP_UPDATE_CONFIG_PATH = path.join(app.getPath('userData'), 'updates.json')
 // active-profile.json records which Hermes profile the desktop launches its
 // local backend as. When set, startHermes() passes `hermes --profile <name>
@@ -4355,6 +4353,321 @@ function writeDesktopConnectionConfig(config) {
   connectionConfigCacheMtime = fs.statSync(DESKTOP_CONNECTION_CONFIG_PATH).mtimeMs
 }
 
+function hostedGatewayUrlFromBffBase(rawUrl) {
+  const baseUrl = normalizeRemoteBaseUrl(rawUrl || DEFAULT_BFF_BASE_URL)
+  const parsed = new URL(baseUrl)
+  const pathName = parsed.pathname.replace(/\/+$/, '')
+
+  if (pathName.endsWith('/desktop/hosted-gateway')) {
+    return baseUrl
+  }
+
+  parsed.pathname = `${pathName}/desktop/hosted-gateway`.replace(/\/{2,}/g, '/')
+  parsed.search = ''
+  parsed.hash = ''
+
+  return parsed.toString().replace(/\/+$/, '')
+}
+
+function bffBaseFromHostedGatewayUrl(rawUrl) {
+  const hostedUrl = normalizeRemoteBaseUrl(rawUrl || DEFAULT_BFF_BASE_URL)
+  const parsed = new URL(hostedUrl)
+  parsed.pathname = parsed.pathname.replace(/\/desktop\/hosted-gateway\/?$/, '').replace(/\/+$/, '')
+  parsed.search = ''
+  parsed.hash = ''
+
+  return parsed.toString().replace(/\/+$/, '')
+}
+
+function configuredDesktopBffBaseUrl() {
+  const connectionConfig = readDesktopConnectionConfig()
+  const configuredRemote =
+    connectionConfig.remote?.authMode === 'oauth' ? String(connectionConfig.remote?.url || '').trim() : ''
+
+  if (configuredRemote) {
+    return bffBaseFromHostedGatewayUrl(configuredRemote)
+  }
+
+  const legacyAuthConfig = readDesktopAuthConfig()
+  if (legacyAuthConfig.bffUrl) {
+    return bffBaseFromHostedGatewayUrl(legacyAuthConfig.bffUrl)
+  }
+
+  return DEFAULT_BFF_BASE_URL
+}
+
+function readDesktopAuthConfig() {
+  try {
+    const raw = fs.readFileSync(DESKTOP_AUTH_CONFIG_PATH, 'utf8')
+    const parsed = JSON.parse(raw)
+
+    if (parsed && typeof parsed === 'object') {
+      return {
+        bffUrl: String(parsed.bffUrl || ''),
+        password: parsed.password && typeof parsed.password === 'object' ? parsed.password : null,
+        username: String(parsed.username || '')
+      }
+    }
+  } catch {
+    // Missing or malformed auth settings mean "not signed in".
+  }
+
+  return { bffUrl: DEFAULT_BFF_BASE_URL, password: null, username: '' }
+}
+
+function writeDesktopAuthConfig(config) {
+  fs.mkdirSync(path.dirname(DESKTOP_AUTH_CONFIG_PATH), { recursive: true })
+  writeFileAtomic(DESKTOP_AUTH_CONFIG_PATH, JSON.stringify(config, null, 2))
+}
+
+function clearDesktopAuthConfig() {
+  try {
+    fs.rmSync(DESKTOP_AUTH_CONFIG_PATH, { force: true })
+  } catch {
+    // Best effort.
+  }
+}
+
+function desktopAuthPublicState(extra = {}) {
+  const config = readDesktopAuthConfig()
+
+  return {
+    authenticated: false,
+    bffUrl: configuredDesktopBffBaseUrl(),
+    hasSavedCredentials: Boolean(config.username && decryptDesktopSecret(config.password)),
+    username: config.username || '',
+    ...extra
+  }
+}
+
+function saveHostedGatewayConnectionConfig(hostedGatewayUrl) {
+  const config = readDesktopConnectionConfig()
+  const next = {
+    mode: 'remote',
+    remote: {
+      authMode: 'oauth',
+      token: null,
+      url: hostedGatewayUrl
+    },
+    profiles: config.profiles || {}
+  }
+  writeDesktopConnectionConfig(next)
+  return next
+}
+
+function encryptDesktopPassword(value) {
+  try {
+    return encryptDesktopSecret(value)
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? ` (${error.message})` : ''
+    throw new Error(`无法安全保存登录密码${detail}。请确认系统钥匙串/安全存储可用后重试。`)
+  }
+}
+
+function bffLoginErrorMessage(statusCode, text) {
+  try {
+    const payload = JSON.parse(text)
+    const detail = payload?.detail
+
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail.trim()
+    }
+
+    if (Array.isArray(detail) && detail.length > 0) {
+      return detail
+        .map(item => item?.msg || item?.message || '')
+        .filter(Boolean)
+        .join('；')
+    }
+  } catch {
+    // Not JSON. Fall through to status-based copy.
+  }
+
+  if (statusCode === 401 || statusCode === 403) {
+    return '用户名或密码错误。'
+  }
+
+  return text.trim() || `登录失败 (${statusCode})`
+}
+
+function postBffPasswordLogin(bffUrl, username, password) {
+  return new Promise((resolve, reject) => {
+    const sess = getOauthSession()
+    if (!sess) {
+      reject(new Error('Desktop auth session is unavailable.'))
+      return
+    }
+
+    const loginUrl = `${normalizeRemoteBaseUrl(bffUrl)}/auth/login`
+    const body = JSON.stringify({ password, username })
+    const timeoutMs = 15_000
+    const request = electronNet.request({
+      method: 'POST',
+      session: sess,
+      url: loginUrl,
+      useSessionCookies: true
+    })
+
+    request.setHeader('Accept', 'application/json')
+    request.setHeader('Content-Type', 'application/json')
+
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        request.abort()
+      } catch {
+        // already finished
+      }
+      reject(new Error(`连接 AgentOS 服务超时 (${timeoutMs}ms)。`))
+    }, timeoutMs)
+
+    request.on('response', res => {
+      const chunks = []
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)))
+      res.on('end', () => {
+        if (timedOut) return
+        clearTimeout(timer)
+        const text = Buffer.concat(chunks).toString('utf8')
+        const statusCode = res.statusCode || 500
+
+        if (statusCode >= 400) {
+          reject(new Error(bffLoginErrorMessage(statusCode, text)))
+          return
+        }
+
+        try {
+          const payload = JSON.parse(text)
+          if (!payload?.access_token || !payload?.refresh_token) {
+            reject(new Error('AgentOS 服务登录响应缺少会话令牌。'))
+            return
+          }
+
+          resolve(payload)
+        } catch {
+          reject(new Error('AgentOS 服务登录响应格式错误。'))
+          return
+        }
+      })
+    })
+    request.on('error', error => {
+      if (timedOut) return
+      clearTimeout(timer)
+      reject(error)
+    })
+    request.write(Buffer.from(body))
+    request.end()
+  })
+}
+
+function hostedGatewayCookiePath(hostedGatewayUrl) {
+  const parsed = new URL(hostedGatewayUrl)
+  return parsed.pathname.replace(/\/+$/, '') || '/'
+}
+
+async function installHostedGatewayAuthCookies(hostedGatewayUrl, authResponse) {
+  const sess = getOauthSession()
+  if (!sess) {
+    throw new Error('Desktop auth session is unavailable.')
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const cookiePath = hostedGatewayCookiePath(hostedGatewayUrl)
+  const baseCookie = {
+    httpOnly: true,
+    path: cookiePath,
+    sameSite: 'lax',
+    secure: hostedGatewayUrl.startsWith('https:'),
+    url: hostedGatewayUrl
+  }
+
+  await sess.cookies.set({
+    ...baseCookie,
+    expirationDate: nowSeconds + Number(authResponse.expires_in_seconds || 900),
+    name: 'hermes_session_at',
+    value: String(authResponse.access_token || '')
+  })
+  await sess.cookies.set({
+    ...baseCookie,
+    expirationDate: nowSeconds + Number(authResponse.refresh_expires_in_seconds || 86_400),
+    name: 'hermes_session_rt',
+    value: String(authResponse.refresh_token || '')
+  })
+}
+
+async function verifyHostedGatewayRuntime(hostedGatewayUrl) {
+  try {
+    await mintGatewayWsTicket(hostedGatewayUrl)
+  } catch (error) {
+    rememberLog(`[auth] BFF password login succeeded but hosted gateway check failed: ${error.message}`)
+    throw new Error('账号密码验证通过，但该账号没有可用的默认远程运行实例。请在 AgentOS BFF 中确认用户已创建默认 profile 和运行实例。')
+  }
+}
+
+async function signInWithDesktopPassword(payload = {}, options = {}) {
+  const username = String(payload.username || '').trim()
+  const password = String(payload.password || '')
+  const bffUrl = configuredDesktopBffBaseUrl()
+  const hostedGatewayUrl = hostedGatewayUrlFromBffBase(bffUrl)
+
+  if (!username || !password) {
+    throw new Error('请输入用户名和密码。')
+  }
+
+  await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
+  const authResponse = await postBffPasswordLogin(bffUrl, username, password)
+  await installHostedGatewayAuthCookies(hostedGatewayUrl, authResponse)
+  await verifyHostedGatewayRuntime(hostedGatewayUrl)
+  saveHostedGatewayConnectionConfig(hostedGatewayUrl)
+  writeDesktopAuthConfig({
+    password: encryptDesktopPassword(password),
+    username
+  })
+
+  if (options.teardown !== false) {
+    await teardownPrimaryBackendAndWait()
+  }
+
+  return desktopAuthPublicState({ authenticated: true })
+}
+
+async function getDesktopAuthState() {
+  const config = readDesktopAuthConfig()
+  const password = decryptDesktopSecret(config.password)
+  const username = String(config.username || '').trim()
+
+  if (!username || !password) {
+    return desktopAuthPublicState()
+  }
+
+  try {
+    return await signInWithDesktopPassword(
+      {
+        password,
+        username
+      },
+      { teardown: false }
+    )
+  } catch (error) {
+    rememberLog(`[auth] automatic password login failed: ${error.message}`)
+    return desktopAuthPublicState({
+      authenticated: false,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+}
+
+async function logoutDesktopPasswordAuth() {
+  const hostedGatewayUrl = hostedGatewayUrlFromBffBase(configuredDesktopBffBaseUrl())
+
+  await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
+  clearDesktopAuthConfig()
+  writeDesktopConnectionConfig({ mode: 'local', remote: {}, profiles: readDesktopConnectionConfig().profiles || {} })
+  await teardownPrimaryBackendAndWait()
+
+  return desktopAuthPublicState({ authenticated: false, bffUrl: bffBaseFromHostedGatewayUrl(hostedGatewayUrl) })
+}
+
 // Returns the desktop's chosen profile name, or null when unset. "default" is
 // a valid stored value (pins the root HERMES_HOME explicitly); null means "no
 // preference" and preserves the legacy launch (no --profile flag).
@@ -4425,12 +4738,10 @@ async function sanitizeDesktopConnectionConfig(config = readDesktopConnectionCon
   const scoped = key ? config.profiles?.[key] || null : null
   const block = key ? scoped || {} : config.remote || {}
 
-  const envOverride = key ? false : Boolean(process.env.HERMES_DESKTOP_REMOTE_URL)
-
   const remoteToken = decryptDesktopSecret(block.token)
   const authMode = normAuthMode(block.authMode)
-  const remoteUrl = envOverride ? String(process.env.HERMES_DESKTOP_REMOTE_URL || '') : String(block.url || '')
-  const mode = envOverride || (key ? scoped?.mode : config.mode) === 'remote' ? 'remote' : 'local'
+  const remoteUrl = String(block.url || '')
+  const mode = (key ? scoped?.mode : config.mode) === 'remote' ? 'remote' : 'local'
 
   let remoteOauthConnected = false
   if (authMode === 'oauth' && remoteUrl) {
@@ -4454,9 +4765,7 @@ async function sanitizeDesktopConnectionConfig(config = readDesktopConnectionCon
     remoteUrl,
     remoteTokenPreview: tokenPreview(remoteToken),
     remoteTokenSet: Boolean(remoteToken),
-    // The env override only forces the global/primary connection; a per-profile
-    // scope is never overridden by HERMES_DESKTOP_REMOTE_URL.
-    envOverride
+    envOverride: false
   }
 }
 
@@ -4555,9 +4864,9 @@ function coerceDesktopConnectionConfig(input = {}, existing = readDesktopConnect
 
 // Build a remote backend connection descriptor from an already-resolved remote
 // config. Handles both auth models (OAuth ws-ticket vs static session token)
-// and is shared by the per-profile, env, and global resolution paths. `token`
-// is the DECRYPTED static token (or null in OAuth mode). `source` is a label
-// for diagnostics ('profile' | 'env' | 'settings').
+// and is shared by the per-profile and global resolution paths. `token` is the
+// DECRYPTED static token (or null in OAuth mode). `source` is a label for
+// diagnostics ('profile' | 'settings').
 async function buildRemoteConnection(rawUrl, authMode, token, source) {
   const baseUrl = normalizeRemoteBaseUrl(rawUrl)
 
@@ -4571,10 +4880,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
     // early-out only when neither cookie is present, then mint a ws-ticket as
     // the authoritative liveness check.
     if (!(await hasLiveOauthSession(baseUrl))) {
-      const err = new Error(
-        'Remote AgentOS gateway uses OAuth, but you are not signed in. ' +
-          'Open Settings → Gateway and click "Sign in", or switch back to Local.'
-      )
+      const err = new Error('远程登录状态已失效，请重新登录。')
       err.needsOauthLogin = true
       throw err
     }
@@ -4583,9 +4889,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
     try {
       ticket = await mintGatewayWsTicket(baseUrl)
     } catch (error) {
-      const err = new Error(
-        'Your remote gateway session has expired. ' + 'Open Settings → Gateway and click "Sign in" again.'
-      )
+      const err = new Error('远程登录状态已过期，请重新登录。')
       err.needsOauthLogin = true
       err.cause = error
       throw err
@@ -4603,10 +4907,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
   }
 
   if (!token) {
-    throw new Error(
-      'Remote AgentOS gateway is selected, but no session token is saved. ' +
-        'Open Settings → Gateway and save a token, or switch back to Local.'
-    )
+    throw new Error('远程连接需要账号密码登录，请重新登录。')
   }
 
   return {
@@ -4622,10 +4923,9 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
 // Resolve the remote backend for a given profile, or null when that profile
 // should run a LOCAL backend. Precedence:
 //   1. explicit per-profile remote override (connection.json `profiles[name]`)
-//   2. env override (HERMES_DESKTOP_REMOTE_URL/_TOKEN) — applies app-wide
-//   3. global remote (connection.json `mode: 'remote'`)
-// A null/empty profile resolves the env/global remote, so legacy callers and
-// the connection test (which pass no profile) are unchanged.
+//   2. global remote (connection.json `mode: 'remote'`)
+// A null/empty profile resolves the global remote, so legacy callers and the
+// connection test (which pass no profile) are unchanged.
 async function resolveRemoteBackend(profile) {
   if (LOCKED_REMOTE_GATEWAY) {
     void profile
@@ -4643,46 +4943,24 @@ async function resolveRemoteBackend(profile) {
 
   const config = readDesktopConnectionConfig()
 
-  // 1. Per-profile override — "a profile with its own remote host". Wins even
-  //    over the env override so an explicitly-configured profile always
-  //    reaches its intended backend.
+  // 1. Per-profile override — "a profile with its own remote host".
   const override = profileRemoteOverride(config, profile)
   if (override) {
-    let token = override.authMode === 'oauth' ? null : decryptDesktopSecret(override.token)
     if (override.authMode !== 'oauth') {
-      token = await refreshRemoteGatewayToken(override.url, token, {
-        persist: true,
-        profile,
-        source: 'profile'
-      })
+      throw new Error('当前客户端已切换为账号密码登录，不再支持远程 session token。请退出后重新登录。')
     }
-    return buildRemoteConnection(override.url, override.authMode, token, 'profile')
+    return buildRemoteConnection(override.url, override.authMode, null, 'profile')
   }
 
-  // 2. Env override (global, token-auth only).
-  const rawEnvUrl = process.env.HERMES_DESKTOP_REMOTE_URL
-  const rawEnvToken = process.env.HERMES_DESKTOP_REMOTE_TOKEN
-  if (rawEnvUrl) {
-    const token = await refreshRemoteGatewayToken(rawEnvUrl, rawEnvToken, { source: 'env' })
-    if (!token) {
-      throw new Error(
-        'HERMES_DESKTOP_REMOTE_URL is set but HERMES_DESKTOP_REMOTE_TOKEN is not. ' +
-          'No session token could be read from the remote dashboard index.'
-      )
-    }
-    return buildRemoteConnection(rawEnvUrl, 'token', token, 'env')
-  }
-
-  // 3. Global remote.
+  // 2. Global remote.
   if (config.mode !== 'remote') {
     return null
   }
   const authMode = normAuthMode(config.remote?.authMode)
-  let token = authMode === 'oauth' ? null : decryptDesktopSecret(config.remote?.token)
   if (authMode !== 'oauth') {
-    token = await refreshRemoteGatewayToken(config.remote?.url, token, { persist: true, source: 'settings' })
+    throw new Error('当前客户端已切换为账号密码登录，不再支持远程 session token。请退出后重新登录。')
   }
-  return buildRemoteConnection(config.remote?.url, authMode, token, 'settings')
+  return buildRemoteConnection(config.remote?.url, authMode, null, 'settings')
 }
 
 // A remote profile's sessions live on its remote host's state.db, not on a local
@@ -4699,16 +4977,13 @@ function configuredRemoteProfileNames() {
 }
 
 // True when the app is in app-global remote mode (Settings → "All profiles" →
-// Remote, or the env override): a SINGLE remote backend serves every profile via
-// ?profile=. Distinct from per-profile overrides — here there's one host for all.
+// Remote): a SINGLE remote backend serves every profile via ?profile=. Distinct
+// from per-profile overrides — here there's one host for all.
 function globalRemoteActive() {
   if (LOCKED_REMOTE_GATEWAY) {
     return true
   }
 
-  if (process.env.HERMES_DESKTOP_REMOTE_URL) {
-    return true
-  }
   return readDesktopConnectionConfig().mode === 'remote'
 }
 
@@ -5595,11 +5870,17 @@ function createWindow() {
     restorePersistedZoomLevel(mainWindow)
     broadcastBootProgress()
     sendWindowStateChanged()
-    startAgentOS().catch(error => rememberLog(error.stack || error.message))
   })
 }
 
 ipcMain.handle('hermes:connection', async (_event, profile) => ensureBackend(profile))
+ipcMain.handle('hermes:auth:status', async () => getDesktopAuthState())
+ipcMain.handle('hermes:auth:login', async (_event, payload) => signInWithDesktopPassword(payload))
+ipcMain.handle('hermes:auth:logout', async () => {
+  const result = await logoutDesktopPasswordAuth()
+  mainWindow?.reload()
+  return result
+})
 // Reconnect-after-wake recovery. A REMOTE primary backend has no child process,
 // so the 'exit'/'error' handlers that would clear a dead connectionPromise never
 // fire — once the remote becomes unreachable across a sleep/wake the renderer

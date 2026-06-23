@@ -800,6 +800,7 @@ export interface Translations {
     monthlyOnDayAt: (dayOfMonth: string, time: string) => string
     topOfHour: string
     everyHourAt: (minute: string) => string
+    everyNMinutes: (minutes: string) => string
     newCron: string
     emptyDescNew: string
     emptyDescSearch: string
@@ -845,6 +846,12 @@ export interface Translations {
     promptPlaceholder: string
     frequencyLabel: string
     deliverLabel: string
+    repeatLabel: string
+    timeLabel: string
+    weekdayLabel: string
+    monthDayLabel: string
+    minuteLabel: string
+    intervalLabel: string
     customScheduleLabel: string
     customPlaceholder: string
     customHint: string
@@ -1219,6 +1226,7 @@ export interface Translations {
       checkingInference: string
       disconnected: string
       openSystem: string
+      logout: string
       connection: (label: string) => string
       recentActivity: string
       viewAllLogs: string

@@ -13,8 +13,7 @@ import type { HermesConnection } from '@/global'
  * - OAuth: the fresh mint is the *only* viable URL. If it fails, do NOT fall
  *   back to `conn.wsUrl` — that ticket is dead and the connect is guaranteed to
  *   fail with an opaque "connection closed" error. Instead, let the mint error
- *   propagate so the caller can surface the gateway's reauth message
- *   ("session has expired… Sign in again").
+ *   propagate so the caller can return the user to the login screen.
  *
  * - token / local, or when the preload method is genuinely absent (older
  *   preload shapes): fall back to `conn.wsUrl`. The token URL is long-lived, so
@@ -63,17 +62,14 @@ export async function resolveGatewayWsUrl(
       // dead, so connecting with it cannot succeed. Surface a reauth error
       // rather than silently attempting a doomed connect.
       throw new GatewayReauthRequiredError(
-        'Your remote gateway session needs to be refreshed. Open Settings → Gateway and click "Sign in" again.'
+        '远程登录状态已失效，请重新登录。'
       )
     }
 
     try {
       return await mint(profile)
     } catch (error) {
-      throw new GatewayReauthRequiredError(
-        'Your remote gateway session has expired. Open Settings → Gateway and click "Sign in" again.',
-        { cause: error }
-      )
+      throw new GatewayReauthRequiredError('远程登录状态已过期，请重新登录。', { cause: error })
     }
   }
 

@@ -3,7 +3,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 
-import { BootFailureOverlay } from '@/components/boot-failure-overlay'
 import { DesktopInstallOverlay } from '@/components/desktop-install-overlay'
 import { DesktopOnboardingOverlay } from '@/components/desktop-onboarding-overlay'
 import { GatewayConnectingOverlay } from '@/components/gateway-connecting-overlay'
@@ -186,7 +185,11 @@ function sessionsToKeep(scope?: string): Set<string> {
   return keep
 }
 
-export function DesktopController() {
+interface DesktopControllerProps {
+  onLogout?: () => void
+}
+
+export function DesktopController({ onLogout }: DesktopControllerProps) {
   const queryClient = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -836,6 +839,7 @@ export function DesktopController() {
 
   useGatewayBoot({
     handleGatewayEvent: handleDesktopGatewayEvent,
+    onLoginRequired: onLogout,
     onConnectionReady: c => {
       connectionRef.current = c
     },
@@ -910,6 +914,7 @@ export function DesktopController() {
     inferenceStatus,
     modelMenuContent,
     freshDraftReady,
+    onLogout,
     openCommandCenterSection,
     requestGateway,
     toggleCommandCenter
@@ -964,7 +969,6 @@ export function DesktopController() {
       <SessionPickerOverlay onResume={resumeSession} />
       <ModelVisibilityOverlay gateway={gatewayRef.current || undefined} onOpenProviders={openProviderSettings} />
       <GatewayConnectingOverlay />
-      <BootFailureOverlay />
       <CommandPalette />
       <SessionSwitcher />
 

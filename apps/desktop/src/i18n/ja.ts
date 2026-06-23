@@ -1167,6 +1167,7 @@ export const ja = defineLocale({
       monthly: '毎月',
       hourly: '毎時',
       'every-15-minutes': '15 分ごと',
+      interval: 'N 分ごと',
       custom: 'カスタム'
     },
     scheduleHints: {
@@ -1176,7 +1177,8 @@ export const ja = defineLocale({
       monthly: '毎月 1 日午前 9:00',
       hourly: '毎時 0 分',
       'every-15-minutes': '15 分ごと',
-      custom: 'Cron 構文または自然言語'
+      interval: '分単位の間隔を選択',
+      custom: '時刻フィールドから生成'
     },
     days: {
       '0': '日曜日',
@@ -1195,6 +1197,7 @@ export const ja = defineLocale({
     monthlyOnDayAt: (dayOfMonth, time) => `毎月 ${dayOfMonth} 日 ${time} に`,
     topOfHour: '毎時 0 分',
     everyHourAt: minute => `毎時 :${minute} に`,
+    everyNMinutes: minutes => `${minutes} 分ごと`,
     newCron: '新しい Cron',
     emptyDescNew:
       'Cron 式でプロンプトを実行するスケジュールを設定します。AgentOS が実行して、選択した宛先に結果を送信します。',
@@ -1234,17 +1237,22 @@ export const ja = defineLocale({
     editTitle: 'Cron ジョブを編集',
     createTitle: '新しい Cron ジョブ',
     editDesc: 'スケジュール、プロンプト、または配信先を更新します。変更は次回の実行時に適用されます。',
-    createDesc:
-      'プロンプトを自動実行するスケジュールを設定します。Cron 構文または「15 分ごと」などのフレーズを使用します。',
+    createDesc: 'プロンプトを自動実行するスケジュールを設定します。時刻を選ぶと AgentOS がスケジュールを生成します。',
     nameLabel: '名前',
     namePlaceholder: '例: 日次サマリー',
     promptLabel: 'プロンプト',
     promptPlaceholder: '実行ごとにエージェントが行う内容は？',
     frequencyLabel: '頻度',
     deliverLabel: '配信先',
+    repeatLabel: '繰り返し',
+    timeLabel: '実行時刻',
+    weekdayLabel: '曜日',
+    monthDayLabel: '毎月の日付',
+    minuteLabel: '分',
+    intervalLabel: '間隔（分）',
     customScheduleLabel: 'カスタムスケジュール',
-    customPlaceholder: '0 9 * * * または weekdays at 9am',
-    customHint: 'Cron 式、または「every hour」「weekdays at 9am」のようなフレーズ。',
+    customPlaceholder: '時刻を選択',
+    customHint: '時刻と繰り返しを選ぶと、Cron 式が自動生成されます。',
     optional: '省略可能',
     promptScheduleRequired: 'プロンプトとスケジュールは必須です。',
     saveChanges: '変更を保存',

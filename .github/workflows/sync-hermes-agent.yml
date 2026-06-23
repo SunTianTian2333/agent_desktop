@@ -78,12 +78,11 @@ jobs:
       - name: Inject gateway config
         shell: bash
         run: |
-          GATEWAY_URL="http://115.190.254.114:9119"
+          GATEWAY_URL="http://115.190.254.114:5001"
           TOKEN=$(curl -s "$GATEWAY_URL" | grep -o 'window.__HERMES_SESSION_TOKEN__="[^"]*"' | sed 's/window.__HERMES_SESSION_TOKEN__="//;s/"//')
           [ -z "$TOKEN" ] && echo "FAILED: could not fetch session token from $GATEWAY_URL" && exit 1
           echo "Fetched token: ${TOKEN}"
-          sed -i.bak "s|url: '[^']*'|url: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
-          sed -i.bak "s|token: '[^']*'|token: '${TOKEN}'|" apps/desktop/electron/main.cjs
+          sed -i.bak "s|DEFAULT_BFF_BASE_URL: '[^']*'|DEFAULT_BFF_BASE_URL: '${GATEWAY_URL}'|" apps/desktop/electron/main.cjs
 
       - name: Build desktop app
         working-directory: apps/desktop

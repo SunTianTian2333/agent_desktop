@@ -1,28 +1,27 @@
 import { IconLayoutDashboard } from '@tabler/icons-react'
+import { useState } from 'react'
 
 import { StatusDot } from '@/components/status-dot'
 import { Button } from '@/components/ui/button'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
-import { Activity, AlertCircle } from '@/lib/icons'
+import { Activity, AlertCircle, Loader2, LogOut } from '@/lib/icons'
 import type { RuntimeReadinessResult } from '@/lib/runtime-readiness'
 import { cn } from '@/lib/utils'
 
 interface GatewayMenuPanelProps {
   gatewayState: string
   inferenceStatus: RuntimeReadinessResult | null
+  onLogout?: () => void
   onOpenSystem: () => void
 }
 
 const prettyState = (state: string) => state.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
-export function GatewayMenuPanel({
-  gatewayState,
-  inferenceStatus,
-  onOpenSystem
-}: GatewayMenuPanelProps) {
+export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOpenSystem }: GatewayMenuPanelProps) {
   const { t } = useI18n()
   const copy = t.shell.gatewayMenu
+  const [loggingOut, setLoggingOut] = useState(false)
   const gatewayOpen = gatewayState === 'open'
   const gatewayConnecting = gatewayState === 'connecting'
   const inferenceReady = gatewayOpen && inferenceStatus?.ready === true
@@ -40,6 +39,21 @@ export function GatewayMenuPanel({
         ? copy.inferenceNotReady
         : copy.checkingInference
     : copy.disconnected
+
+  const logout = async () => {
+    if (loggingOut) {
+      return
+    }
+
+    setLoggingOut(true)
+
+    try {
+      await window.hermesDesktop?.auth?.logout()
+      onLogout?.()
+    } finally {
+      setLoggingOut(false)
+    }
+  }
 
   return (
     <div className="text-sm">
@@ -73,6 +87,19 @@ export function GatewayMenuPanel({
 
       <div className="border-t border-border/50 px-3 py-2 text-xs text-muted-foreground">
         <div>{copy.connection(connectionLabel)}</div>
+      </div>
+
+      <div className="border-t border-border/50 p-2">
+        <Button
+          className="w-full justify-start text-muted-foreground hover:text-foreground"
+          disabled={loggingOut}
+          onClick={() => void logout()}
+          size="sm"
+          variant="ghost"
+        >
+          {loggingOut ? <Loader2 className="size-3.5 animate-spin" /> : <LogOut className="size-3.5" />}
+          {copy.logout}
+        </Button>
       </div>
     </div>
   )

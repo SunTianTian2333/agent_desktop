@@ -18,7 +18,40 @@ type AuthMode = 'oauth' | 'token'
 type ProbeStatus = 'idle' | 'probing' | 'done' | 'error'
 
 const LOCKED_GATEWAY_SETTINGS = true
-const LOCKED_GATEWAY_URL = 'http://192.168.1.100:9119'
+const DEFAULT_BFF_URL = 'http://192.168.1.101:5001'
+const HOSTED_GATEWAY_SUFFIX = '/desktop/hosted-gateway'
+
+function bffBaseFromRemoteUrl(rawUrl: string) {
+  try {
+    const parsed = new URL(rawUrl || DEFAULT_BFF_URL)
+    parsed.pathname = parsed.pathname.replace(/\/desktop\/hosted-gateway\/?$/, '').replace(/\/+$/, '')
+    parsed.search = ''
+    parsed.hash = ''
+
+    return parsed.toString().replace(/\/+$/, '')
+  } catch {
+    return rawUrl
+  }
+}
+
+function hostedGatewayUrlFromBffBase(rawUrl: string) {
+  try {
+    const parsed = new URL(rawUrl || DEFAULT_BFF_URL)
+    const pathName = parsed.pathname.replace(/\/+$/, '')
+
+    if (pathName.endsWith(HOSTED_GATEWAY_SUFFIX)) {
+      return parsed.toString().replace(/\/+$/, '')
+    }
+
+    parsed.pathname = `${pathName}${HOSTED_GATEWAY_SUFFIX}`.replace(/\/{2,}/g, '/')
+    parsed.search = ''
+    parsed.hash = ''
+
+    return parsed.toString().replace(/\/+$/, '')
+  } catch {
+    return rawUrl
+  }
+}
 
 interface GatewaySettingsState {
   envOverride: boolean
@@ -33,11 +66,11 @@ interface GatewaySettingsState {
 const EMPTY_STATE: GatewaySettingsState = {
   envOverride: false,
   mode: 'remote',
-  remoteAuthMode: 'token',
-  remoteOauthConnected: false,
-  remoteTokenPreview: '...3Li-w',
-  remoteTokenSet: true,
-  remoteUrl: LOCKED_GATEWAY_URL
+  remoteAuthMode: 'oauth',
+  remoteOauthConnected: true,
+  remoteTokenPreview: null,
+  remoteTokenSet: false,
+  remoteUrl: DEFAULT_BFF_URL
 }
 
 function ModeCard({
@@ -154,11 +187,14 @@ export function GatewaySettings() {
                 ...config,
                 envOverride: false,
                 mode: 'remote',
-                remoteAuthMode: 'token',
-                remoteOauthConnected: false,
-                remoteTokenPreview: config.remoteTokenPreview ?? '...3Li-w',
-                remoteTokenSet: true,
-                remoteUrl: LOCKED_GATEWAY_URL
+                remoteAuthMode: 'oauth',
+                remoteOauthConnected: config.remoteOauthConnected,
+                remoteTokenPreview: null,
+                remoteTokenSet: false,
+                remoteUrl:
+                  config.remoteAuthMode === 'oauth'
+                    ? bffBaseFromRemoteUrl(config.remoteUrl || DEFAULT_BFF_URL)
+                    : DEFAULT_BFF_URL
               }
             : config
         )
@@ -171,7 +207,7 @@ export function GatewaySettings() {
       })
 
     return () => void (cancelled = true)
-  }, [scope])
+  }, [g.failedLoad, scope])
 
   // Debounced probe of the entered remote URL. Only runs in remote mode with a
   // syntactically plausible URL. The probe result drives whether we render the
@@ -295,6 +331,10 @@ export function GatewaySettings() {
       return false
     }
 
+    if (LOCKED_GATEWAY_SETTINGS) {
+      return true
+    }
+
     if (authMode === 'oauth') {
       return oauthConnected
     }
@@ -305,9 +345,9 @@ export function GatewaySettings() {
   const payload = () => ({
     mode: LOCKED_GATEWAY_SETTINGS ? 'remote' : state.mode,
     profile: scope ?? undefined,
-    remoteAuthMode: LOCKED_GATEWAY_SETTINGS ? 'token' : authMode,
+    remoteAuthMode: LOCKED_GATEWAY_SETTINGS ? 'oauth' : authMode,
     remoteToken: authMode === 'token' ? remoteToken.trim() || undefined : undefined,
-    remoteUrl: LOCKED_GATEWAY_SETTINGS ? LOCKED_GATEWAY_URL : trimmedUrl
+    remoteUrl: LOCKED_GATEWAY_SETTINGS ? hostedGatewayUrlFromBffBase(trimmedUrl) : trimmedUrl
   })
 
   const save = async (apply: boolean) => {
@@ -315,10 +355,7 @@ export function GatewaySettings() {
       notify({
         kind: 'warning',
         title: g.incompleteTitle,
-        message:
-          authMode === 'oauth'
-            ? g.incompleteSignIn
-            : g.incompleteToken
+        message: authMode === 'oauth' ? g.incompleteSignIn : g.incompleteToken
       })
 
       return
@@ -409,10 +446,7 @@ export function GatewaySettings() {
       notify({
         kind: 'warning',
         title: g.incompleteTitle,
-        message:
-          authMode === 'oauth'
-            ? g.incompleteSignInTest
-            : g.incompleteTokenTest
+        message: authMode === 'oauth' ? g.incompleteSignInTest : g.incompleteTokenTest
       })
 
       return
@@ -425,9 +459,9 @@ export function GatewaySettings() {
       const result = await window.hermesDesktop.testConnectionConfig({
         mode: 'remote',
         profile: scope ?? undefined,
-        remoteAuthMode: authMode,
+        remoteAuthMode: LOCKED_GATEWAY_SETTINGS ? 'oauth' : authMode,
         remoteToken: authMode === 'token' ? remoteToken.trim() || undefined : undefined,
-        remoteUrl: trimmedUrl
+        remoteUrl: LOCKED_GATEWAY_SETTINGS ? hostedGatewayUrlFromBffBase(trimmedUrl) : trimmedUrl
       })
 
       const message = g.connectedTo(result.baseUrl, result.version ?? undefined)
@@ -445,12 +479,7 @@ export function GatewaySettings() {
   }
 
   if (!window.hermesDesktop?.getConnectionConfig) {
-    return (
-      <EmptyState
-        description={g.unavailableDesc}
-        title={g.unavailableTitle}
-      />
-    )
+    return <EmptyState description={g.unavailableDesc} title={g.unavailableTitle} />
   }
 
   return (
@@ -459,12 +488,12 @@ export function GatewaySettings() {
         <div className="flex items-center gap-2 text-[length:var(--conversation-text-font-size)] font-medium">
           <Globe className="size-4 text-muted-foreground" />
           {g.title}
-          {LOCKED_GATEWAY_SETTINGS ? <Pill tone="primary">固定远程网关</Pill> : null}
+          {LOCKED_GATEWAY_SETTINGS ? <Pill tone="primary">账号密码登录</Pill> : null}
           {state.envOverride ? <Pill tone="primary">{g.envOverride}</Pill> : null}
         </div>
         <p className="mt-2 max-w-2xl text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
           {LOCKED_GATEWAY_SETTINGS
-            ? '此版本已固定使用企业远程网关，连接模式、远程 URL 和会话 token 不可在客户端修改。'
+            ? '此版本通过 AgentOS 账号密码登录；这里配置 BFF 服务调用地址，登录页只输入账号密码。'
             : g.intro}
         </p>
       </div>
@@ -496,9 +525,7 @@ export function GatewaySettings() {
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
           <div>
             <div className="font-medium">{g.envOverrideTitle}</div>
-            <div className="mt-1 leading-5">
-              {g.envOverrideDesc}
-            </div>
+            <div className="mt-1 leading-5">{g.envOverrideDesc}</div>
           </div>
         </div>
       ) : null}
@@ -506,7 +533,7 @@ export function GatewaySettings() {
       <div className="grid gap-3 sm:grid-cols-2">
         <ModeCard
           active={state.mode === 'local'}
-          description={LOCKED_GATEWAY_SETTINGS ? '此定制版本已禁用本地网关。' : g.localDesc}
+          description={LOCKED_GATEWAY_SETTINGS ? '此版本固定使用远程账号登录。' : g.localDesc}
           disabled={state.envOverride || LOCKED_GATEWAY_SETTINGS}
           icon={Monitor}
           onSelect={() => {
@@ -518,7 +545,7 @@ export function GatewaySettings() {
         />
         <ModeCard
           active={state.mode === 'remote'}
-          description={LOCKED_GATEWAY_SETTINGS ? '连接到固定企业远程网关，客户端不可修改。' : g.remoteDesc}
+          description={LOCKED_GATEWAY_SETTINGS ? '登录页会读取这里保存的 BFF 地址并自动连接。' : g.remoteDesc}
           disabled={state.envOverride || LOCKED_GATEWAY_SETTINGS}
           icon={Globe}
           onSelect={() => {
@@ -535,18 +562,20 @@ export function GatewaySettings() {
           action={
             <Input
               className={cn('h-8', CONTROL_TEXT)}
-              disabled={state.envOverride || LOCKED_GATEWAY_SETTINGS}
+              disabled={state.envOverride}
               onChange={event => {
-                if (!LOCKED_GATEWAY_SETTINGS) {
-                  setState(current => ({ ...current, remoteUrl: event.target.value }))
-                }
+                setState(current => ({ ...current, remoteUrl: event.target.value }))
               }}
-              placeholder="https://gateway.example.com/hermes"
+              placeholder="http://192.168.1.101:5001"
               value={state.remoteUrl}
             />
           }
-          description={g.remoteUrlDesc}
-          title={g.remoteUrlTitle}
+          description={
+            LOCKED_GATEWAY_SETTINGS
+              ? 'AgentOS BFF 服务基础 URL；客户端会自动使用 /desktop/hosted-gateway 连接远程网关。'
+              : g.remoteUrlDesc
+          }
+          title={LOCKED_GATEWAY_SETTINGS ? 'BFF 调用地址' : g.remoteUrlTitle}
         />
 
         {state.mode === 'remote' && probeStatus === 'probing' ? (
@@ -564,7 +593,7 @@ export function GatewaySettings() {
         ) : null}
 
         {/* OAuth / password gateways: present a sign-in button + connection status. */}
-        {state.mode === 'remote' && authResolved && authMode === 'oauth' ? (
+        {state.mode === 'remote' && !LOCKED_GATEWAY_SETTINGS && authResolved && authMode === 'oauth' ? (
           <ListRow
             action={
               oauthConnected ? (
@@ -598,7 +627,7 @@ export function GatewaySettings() {
         ) : null}
 
         {/* Session-token gateways: keep the existing token entry box. */}
-        {state.mode === 'remote' && authResolved && authMode === 'token' ? (
+        {state.mode === 'remote' && !LOCKED_GATEWAY_SETTINGS && authResolved && authMode === 'token' ? (
           <ListRow
             action={
               <Input
@@ -641,14 +670,18 @@ export function GatewaySettings() {
           {g.testRemote}
         </Button>
         <Button
-          disabled={state.envOverride || LOCKED_GATEWAY_SETTINGS || saving}
+          disabled={state.envOverride || saving}
           onClick={() => void save(false)}
           size="sm"
           variant="textStrong"
         >
           {g.saveForRestart}
         </Button>
-        <Button disabled={state.envOverride || LOCKED_GATEWAY_SETTINGS || saving} onClick={() => void save(true)} size="sm">
+        <Button
+          disabled={state.envOverride || saving}
+          onClick={() => void save(true)}
+          size="sm"
+        >
           {saving ? <Loader2 className="animate-spin" /> : null}
           {g.saveAndReconnect}
         </Button>

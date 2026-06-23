@@ -106,8 +106,7 @@ export const en: Translations = {
     errors: {
       elevenLabsNeedsKey: 'ElevenLabs STT needs ELEVENLABS_API_KEY.',
       elevenLabsRejectedKey: 'ElevenLabs rejected the API key (401).',
-      methodNotAllowed:
-        'The desktop backend rejected that request (405 Method Not Allowed). Try restarting AgentOS.',
+      methodNotAllowed: 'The desktop backend rejected that request (405 Method Not Allowed). Try restarting AgentOS.',
       microphonePermission: 'Microphone permission was denied.',
       openaiRejectedApiKey: 'OpenAI rejected the API key.',
       openaiRejectedApiKeyWithStatus: status => `OpenAI rejected the API key (${status} invalid_api_key).`,
@@ -1039,6 +1038,7 @@ export const en: Translations = {
       monthly: 'Monthly',
       hourly: 'Hourly',
       'every-15-minutes': 'Every 15 minutes',
+      interval: 'Every N minutes',
       custom: 'Custom'
     },
     scheduleHints: {
@@ -1048,7 +1048,8 @@ export const en: Translations = {
       monthly: 'The first day of each month at 9:00 AM',
       hourly: 'At the top of every hour',
       'every-15-minutes': 'Every 15 minutes',
-      custom: 'Cron syntax or natural language'
+      interval: 'Pick the interval in minutes',
+      custom: 'Build a schedule from time fields'
     },
     days: {
       '0': 'Sunday',
@@ -1067,6 +1068,7 @@ export const en: Translations = {
     monthlyOnDayAt: (dayOfMonth, time) => `Monthly on day ${dayOfMonth} at ${time}`,
     topOfHour: 'At the top of every hour',
     everyHourAt: minute => `Every hour at :${minute}`,
+    everyNMinutes: minutes => `Every ${minutes} minutes`,
     newCron: 'New cron',
     emptyDescNew:
       'Schedule a prompt to run on a cron expression. AgentOS will run it and deliver results to the destination you pick.',
@@ -1106,16 +1108,22 @@ export const en: Translations = {
     editTitle: 'Edit cron job',
     createTitle: 'New cron job',
     editDesc: 'Update the schedule, prompt, or delivery target. Changes apply on next run.',
-    createDesc: 'Schedule a prompt to run automatically. Use cron syntax or a natural phrase like "every 15 minutes".',
+    createDesc: 'Schedule a prompt to run automatically. Choose the timing; AgentOS creates the schedule for you.',
     nameLabel: 'Name',
     namePlaceholder: 'Morning briefing',
     promptLabel: 'Prompt',
     promptPlaceholder: 'Summarize my unread Slack threads and email me the top 5...',
     frequencyLabel: 'Frequency',
     deliverLabel: 'Deliver to',
+    repeatLabel: 'Repeat',
+    timeLabel: 'Time',
+    weekdayLabel: 'Day of week',
+    monthDayLabel: 'Day of month',
+    minuteLabel: 'Minute',
+    intervalLabel: 'Interval minutes',
     customScheduleLabel: 'Custom schedule',
-    customPlaceholder: '0 9 * * * or weekdays at 9am',
-    customHint: 'Cron expression, or phrases like "every hour" or "weekdays at 9am".',
+    customPlaceholder: 'Choose a time',
+    customHint: 'Choose the timing; AgentOS generates the cron expression automatically.',
     optional: 'Optional',
     promptScheduleRequired: 'Prompt and schedule are required.',
     saveChanges: 'Save changes',
@@ -1473,7 +1481,8 @@ export const en: Translations = {
       xai: { short: 'Grok models', description: 'Direct access to xAI Grok models.' },
       local: {
         short: 'self-hosted',
-        description: 'Point AgentOS at a local or self-hosted OpenAI-compatible endpoint (vLLM, llama.cpp, Ollama, etc).'
+        description:
+          'Point AgentOS at a local or self-hosted OpenAI-compatible endpoint (vLLM, llama.cpp, Ollama, etc).'
       }
     },
     backToSignIn: 'Back to sign in',
@@ -1581,6 +1590,7 @@ export const en: Translations = {
       checkingInference: 'Checking inference',
       disconnected: 'Disconnected',
       openSystem: 'Open system panel',
+      logout: 'Sign out',
       connection: label => `Connection: ${label}`,
       recentActivity: 'Recent activity',
       viewAllLogs: 'View all logs →',
@@ -1768,7 +1778,8 @@ export const en: Translations = {
       restoreCheckpoint: 'Restore checkpoint',
       restoreFromHere: 'Restore checkpoint — rerun from this prompt',
       restoreTitle: 'Restore to this checkpoint?',
-      restoreBody: 'Everything after this prompt is removed from the conversation, and the prompt runs again from here.',
+      restoreBody:
+        'Everything after this prompt is removed from the conversation, and the prompt runs again from here.',
       restoreConfirm: 'Restore & rerun',
       restoreNext: 'Restore next checkpoint',
       goForward: 'Go forward',
@@ -1873,7 +1884,8 @@ export const en: Translations = {
     editFailed: 'Edit failed',
     resumeFailed: 'Resume failed',
     resumeStrandedTitle: "Couldn't load this session",
-    resumeStrandedBody: 'The connection to this session failed and automatic retries gave up. Check that the gateway is running, then try again.',
+    resumeStrandedBody:
+      'The connection to this session failed and automatic retries gave up. Check that the gateway is running, then try again.',
     resumeRetry: 'Retry',
     nothingToBranch: 'Nothing to branch',
     branchNeedsChat: 'Start or resume a chat before branching.',

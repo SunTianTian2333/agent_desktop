@@ -2,6 +2,11 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('hermesDesktop', {
   getConnection: profile => ipcRenderer.invoke('hermes:connection', profile),
+  auth: {
+    getStatus: () => ipcRenderer.invoke('hermes:auth:status'),
+    login: payload => ipcRenderer.invoke('hermes:auth:login', payload),
+    logout: () => ipcRenderer.invoke('hermes:auth:logout')
+  },
   revalidateConnection: () => ipcRenderer.invoke('hermes:connection:revalidate'),
   touchBackend: profile => ipcRenderer.invoke('hermes:backend:touch', profile),
   getGatewayWsUrl: profile => ipcRenderer.invoke('hermes:gateway:ws-url', profile),
