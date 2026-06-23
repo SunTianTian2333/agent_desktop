@@ -57,6 +57,15 @@ const SCHEDULE_OPTIONS: ReadonlyArray<ScheduleOption> = [
   { value: 'custom' }
 ]
 
+const CUSTOM_PATTERN_OPTIONS: ReadonlyArray<ScheduleOption> = [
+  { value: 'daily' },
+  { value: 'weekdays' },
+  { value: 'weekly' },
+  { value: 'monthly' },
+  { value: 'hourly' },
+  { value: 'interval' }
+]
+
 const STATE_TONE: Record<string, 'good' | 'muted' | 'warn' | 'bad'> = {
   enabled: 'good',
   scheduled: 'good',
@@ -126,6 +135,43 @@ function formatCronTime(minute: string, hour: string): string {
   })
 }
 
+function padCronNumber(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function clampInteger(value: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(value)
+
+  if (!Number.isInteger(parsed)) {
+    return fallback
+  }
+
+  return Math.min(max, Math.max(min, parsed))
+}
+
+function parseTimeValue(value: string): { hour: string; minute: string } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value)
+
+  if (!match) {
+    return { hour: '9', minute: '0' }
+  }
+
+  return {
+    hour: String(clampInteger(match[1], 0, 23, 9)),
+    minute: String(clampInteger(match[2], 0, 59, 0))
+  }
+}
+
+function timeValue(minute: string, hour: string): string {
+  return `${padCronNumber(clampInteger(hour, 0, 23, 9))}:${padCronNumber(clampInteger(minute, 0, 59, 0))}`
+}
+
+function intervalFromMinute(minute: string): string {
+  const match = /^\*\/(\d+)$/.exec(minute)
+
+  return String(clampInteger(match?.[1] ?? '', 1, 59, 15))
+}
+
 function isIntegerToken(value: string): boolean {
   return /^\d+$/.test(value)
 }
@@ -178,7 +224,7 @@ function scheduleOptionForExpr(expr: string): ScheduleOption {
     return SCHEDULE_OPTIONS.find(option => option.value === 'hourly') ?? SCHEDULE_OPTIONS[0]
   }
 
-  if (normalized === '*/15 * * * *') {
+  if (/^\*\/\d+ \* \* \* \*$/.test(normalized)) {
     return SCHEDULE_OPTIONS.find(option => option.value === 'every-15-minutes') ?? SCHEDULE_OPTIONS[0]
   }
 
@@ -214,7 +260,59 @@ function scheduleSummary(option: ScheduleOption, expr: string, c: Translations['
     return minute === '0' ? c.topOfHour : c.everyHourAt(minute.padStart(2, '0'))
   }
 
+  if (option.value === 'interval' && /^\*\/\d+$/.test(minute)) {
+    return c.everyNMinutes(intervalFromMinute(minute))
+  }
+
   return c.scheduleHints[option.value] ?? ''
+}
+
+function controlsFromSchedule(expr: string): ScheduleControls {
+  const option = scheduleOptionForExpr(expr)
+  const parts = cronParts(expr)
+  const [minute = '0', hour = '9', dayOfMonth = '1', , dayOfWeek = '1'] = parts ?? []
+  const interval = intervalFromMinute(minute)
+  const customPattern = option.value === 'custom' ? 'daily' : option.value === 'every-15-minutes' ? 'interval' : option.value
+
+  return {
+    customPattern,
+    hourlyMinute: String(clampInteger(minute, 0, 59, 0)),
+    intervalMinutes: interval,
+    monthDay: String(clampInteger(dayOfMonth, 1, 31, 1)),
+    time: timeValue(minute, hour),
+    weekday: String(clampInteger(dayOfWeek, 0, 6, 1))
+  }
+}
+
+function scheduleFromControls(preset: string, controls: ScheduleControls): string {
+  const pattern = preset === 'custom' ? controls.customPattern : preset
+  const { hour, minute } = parseTimeValue(controls.time)
+
+  if (pattern === 'daily') {
+    return `${minute} ${hour} * * *`
+  }
+
+  if (pattern === 'weekdays') {
+    return `${minute} ${hour} * * 1-5`
+  }
+
+  if (pattern === 'weekly') {
+    return `${minute} ${hour} * * ${clampInteger(controls.weekday, 0, 6, 1)}`
+  }
+
+  if (pattern === 'monthly') {
+    return `${minute} ${hour} ${clampInteger(controls.monthDay, 1, 31, 1)} * *`
+  }
+
+  if (pattern === 'hourly') {
+    return `${clampInteger(controls.hourlyMinute, 0, 59, 0)} * * * *`
+  }
+
+  if (pattern === 'interval') {
+    return `*/${clampInteger(controls.intervalMinutes, 1, 59, 15)} * * * *`
+  }
+
+  return SCHEDULE_OPTIONS[0].expr ?? '0 9 * * *'
 }
 
 function formatTime(iso?: null | string): string {
@@ -734,8 +832,12 @@ function CronEditorDialog({
 
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
-  const [schedule, setSchedule] = useState('')
   const [schedulePreset, setSchedulePreset] = useState('daily')
+
+  const [scheduleControls, setScheduleControls] = useState<ScheduleControls>(() =>
+    controlsFromSchedule(SCHEDULE_OPTIONS[0].expr ?? '')
+  )
+
   const [deliver, setDeliver] = useState(DEFAULT_DELIVER)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<null | string>(null)
@@ -747,8 +849,8 @@ function CronEditorDialog({
 
     setName(initial ? jobName(initial) : '')
     setPrompt(initial ? jobPrompt(initial) : '')
-    setSchedule(initial ? jobScheduleExpr(initial) : (SCHEDULE_OPTIONS[0].expr ?? ''))
     setSchedulePreset(initial ? scheduleOptionForExpr(jobScheduleExpr(initial)).value : 'daily')
+    setScheduleControls(controlsFromSchedule(initial ? jobScheduleExpr(initial) : (SCHEDULE_OPTIONS[0].expr ?? '')))
     setDeliver(initial ? supportedDeliver(jobDeliver(initial)) : DEFAULT_DELIVER)
     setError(null)
     setSaving(false)
@@ -760,17 +862,24 @@ function CronEditorDialog({
   function handleSchedulePresetChange(nextPreset: string) {
     setSchedulePreset(nextPreset)
     setError(null)
-
-    const option = SCHEDULE_OPTIONS.find(candidate => candidate.value === nextPreset)
-
-    if (option?.expr) {
-      setSchedule(option.expr)
-    } else if (scheduleOptionForExpr(schedule).value !== 'custom') {
-      setSchedule('')
-    }
   }
 
-  const scheduleHint = scheduleSummary(selectedScheduleOption, schedule, c)
+  function updateScheduleControls(updates: Partial<ScheduleControls>) {
+    setScheduleControls(current => ({ ...current, ...updates }))
+    setError(null)
+  }
+
+  const schedule = useMemo(
+    () => scheduleFromControls(schedulePreset, scheduleControls),
+    [scheduleControls, schedulePreset]
+  )
+
+  const scheduleSummaryOption =
+    schedulePreset === 'custom'
+      ? ({ value: scheduleControls.customPattern } satisfies ScheduleOption)
+      : selectedScheduleOption
+
+  const scheduleHint = scheduleSummary(scheduleSummaryOption, schedule, c)
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -861,25 +970,16 @@ function CronEditorDialog({
             </Field>
           </div>
 
-          {schedulePreset === 'custom' ? (
-            <Field htmlFor="cron-schedule" label={c.customScheduleLabel}>
-              <Input
-                className="font-mono"
-                id="cron-schedule"
-                onChange={event => setSchedule(event.target.value)}
-                placeholder={c.customPlaceholder}
-                value={schedule}
-              />
-              <FieldHint>{c.customHint}</FieldHint>
-            </Field>
-          ) : (
-            <div className="rounded-md bg-(--ui-bg-quinary) px-3 py-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-foreground">{scheduleHint}</span>
-                <span className="font-mono text-muted-foreground">{schedule}</span>
-              </div>
-            </div>
-          )}
+          <ScheduleControlFields
+            c={c}
+            controls={scheduleControls}
+            onChange={updateScheduleControls}
+            preset={schedulePreset}
+          />
+
+          <div className="rounded-md bg-(--ui-bg-quinary) px-3 py-2 text-xs">
+            <span className="font-medium text-foreground">{scheduleHint}</span>
+          </div>
 
           {error && (
             <div className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -899,6 +999,126 @@ function CronEditorDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ScheduleControlFields({
+  c,
+  controls,
+  onChange,
+  preset
+}: {
+  c: Translations['cron']
+  controls: ScheduleControls
+  onChange: (updates: Partial<ScheduleControls>) => void
+  preset: string
+}) {
+  const pattern = preset === 'custom' ? controls.customPattern : preset
+  const showTime = pattern === 'daily' || pattern === 'weekdays' || pattern === 'weekly' || pattern === 'monthly'
+
+  return (
+    <div className="grid gap-3 rounded-md border border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-3">
+      {preset === 'custom' ? (
+        <Field htmlFor="cron-repeat-pattern" label={c.repeatLabel}>
+          <Select onValueChange={value => onChange({ customPattern: value })} value={controls.customPattern}>
+            <SelectTrigger className="h-9 rounded-md" id="cron-repeat-pattern">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CUSTOM_PATTERN_OPTIONS.map(option => (
+                <SelectItem key={option.value} value={option.value}>
+                  {c.scheduleLabels[option.value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : null}
+
+      {pattern === 'weekly' ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field htmlFor="cron-weekday" label={c.weekdayLabel}>
+            <Select onValueChange={value => onChange({ weekday: value })} value={controls.weekday}>
+              <SelectTrigger className="h-9 rounded-md" id="cron-weekday">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {['1', '2', '3', '4', '5', '6', '0'].map(value => (
+                  <SelectItem key={value} value={value}>
+                    {dayName(value, c)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <TimeField c={c} controls={controls} onChange={onChange} />
+        </div>
+      ) : null}
+
+      {pattern === 'monthly' ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field htmlFor="cron-month-day" label={c.monthDayLabel}>
+            <Input
+              id="cron-month-day"
+              max={31}
+              min={1}
+              onChange={event => onChange({ monthDay: event.target.value })}
+              type="number"
+              value={controls.monthDay}
+            />
+          </Field>
+
+          <TimeField c={c} controls={controls} onChange={onChange} />
+        </div>
+      ) : null}
+
+      {showTime && pattern !== 'weekly' && pattern !== 'monthly' ? (
+        <TimeField c={c} controls={controls} onChange={onChange} />
+      ) : null}
+
+      {pattern === 'hourly' ? (
+        <Field htmlFor="cron-hourly-minute" label={c.minuteLabel}>
+          <Input
+            id="cron-hourly-minute"
+            max={59}
+            min={0}
+            onChange={event => onChange({ hourlyMinute: event.target.value })}
+            type="number"
+            value={controls.hourlyMinute}
+          />
+        </Field>
+      ) : null}
+
+      {pattern === 'interval' ? (
+        <Field htmlFor="cron-interval-minutes" label={c.intervalLabel}>
+          <Input
+            id="cron-interval-minutes"
+            max={59}
+            min={1}
+            onChange={event => onChange({ intervalMinutes: event.target.value })}
+            type="number"
+            value={controls.intervalMinutes}
+          />
+        </Field>
+      ) : null}
+    </div>
+  )
+}
+
+function TimeField({
+  c,
+  controls,
+  onChange
+}: {
+  c: Translations['cron']
+  controls: ScheduleControls
+  onChange: (updates: Partial<ScheduleControls>) => void
+}) {
+  return (
+    <Field htmlFor="cron-time" label={c.timeLabel}>
+      <Input id="cron-time" onChange={event => onChange({ time: event.target.value })} type="time" value={controls.time} />
+    </Field>
   )
 }
 
@@ -937,6 +1157,15 @@ interface EditorValues {
   name: string
   prompt: string
   schedule: string
+}
+
+interface ScheduleControls {
+  customPattern: string
+  hourlyMinute: string
+  intervalMinutes: string
+  monthDay: string
+  time: string
+  weekday: string
 }
 
 interface ScheduleOption {

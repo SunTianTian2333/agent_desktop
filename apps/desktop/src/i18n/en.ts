@@ -1038,6 +1038,7 @@ export const en: Translations = {
       monthly: 'Monthly',
       hourly: 'Hourly',
       'every-15-minutes': 'Every 15 minutes',
+      interval: 'Every N minutes',
       custom: 'Custom'
     },
     scheduleHints: {
@@ -1047,7 +1048,8 @@ export const en: Translations = {
       monthly: 'The first day of each month at 9:00 AM',
       hourly: 'At the top of every hour',
       'every-15-minutes': 'Every 15 minutes',
-      custom: 'Cron syntax or natural language'
+      interval: 'Pick the interval in minutes',
+      custom: 'Build a schedule from time fields'
     },
     days: {
       '0': 'Sunday',
@@ -1066,6 +1068,7 @@ export const en: Translations = {
     monthlyOnDayAt: (dayOfMonth, time) => `Monthly on day ${dayOfMonth} at ${time}`,
     topOfHour: 'At the top of every hour',
     everyHourAt: minute => `Every hour at :${minute}`,
+    everyNMinutes: minutes => `Every ${minutes} minutes`,
     newCron: 'New cron',
     emptyDescNew:
       'Schedule a prompt to run on a cron expression. AgentOS will run it and deliver results to the destination you pick.',
@@ -1105,16 +1108,22 @@ export const en: Translations = {
     editTitle: 'Edit cron job',
     createTitle: 'New cron job',
     editDesc: 'Update the schedule, prompt, or delivery target. Changes apply on next run.',
-    createDesc: 'Schedule a prompt to run automatically. Use cron syntax or a natural phrase like "every 15 minutes".',
+    createDesc: 'Schedule a prompt to run automatically. Choose the timing; AgentOS creates the schedule for you.',
     nameLabel: 'Name',
     namePlaceholder: 'Morning briefing',
     promptLabel: 'Prompt',
     promptPlaceholder: 'Summarize my unread Slack threads and email me the top 5...',
     frequencyLabel: 'Frequency',
     deliverLabel: 'Deliver to',
+    repeatLabel: 'Repeat',
+    timeLabel: 'Time',
+    weekdayLabel: 'Day of week',
+    monthDayLabel: 'Day of month',
+    minuteLabel: 'Minute',
+    intervalLabel: 'Interval minutes',
     customScheduleLabel: 'Custom schedule',
-    customPlaceholder: '0 9 * * * or weekdays at 9am',
-    customHint: 'Cron expression, or phrases like "every hour" or "weekdays at 9am".',
+    customPlaceholder: 'Choose a time',
+    customHint: 'Choose the timing; AgentOS generates the cron expression automatically.',
     optional: 'Optional',
     promptScheduleRequired: 'Prompt and schedule are required.',
     saveChanges: 'Save changes',
