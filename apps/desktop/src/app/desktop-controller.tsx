@@ -186,7 +186,11 @@ function sessionsToKeep(scope?: string): Set<string> {
   return keep
 }
 
-export function DesktopController() {
+interface DesktopControllerProps {
+  onLogout?: () => void
+}
+
+export function DesktopController({ onLogout }: DesktopControllerProps) {
   const queryClient = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -910,6 +914,7 @@ export function DesktopController() {
     inferenceStatus,
     modelMenuContent,
     freshDraftReady,
+    onLogout,
     openCommandCenterSection,
     requestGateway,
     toggleCommandCenter

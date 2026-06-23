@@ -1686,7 +1686,8 @@ export const zh: Translations = {
     manualBody: '你是从命令行安装的 AgentOS，因此更新也需要在那里运行。请将此命令粘贴到终端：',
     manualPickedUp: '下次启动 AgentOS 时会使用新版本。',
     guiSkewTitle: '请更新桌面应用',
-    guiSkewBody: '后端已更新，但此桌面应用包未更改。请更新或重新安装 Hermes 桌面应用（你的 AppImage / .deb / .rpm）以保持一致。',
+    guiSkewBody:
+      '后端已更新，但此桌面应用包未更改。请更新或重新安装 Hermes 桌面应用（你的 AppImage / .deb / .rpm）以保持一致。',
     copy: '复制',
     copied: '已复制',
     done: '完成',
@@ -1871,6 +1872,7 @@ export const zh: Translations = {
       checkingInference: '正在检查推理',
       disconnected: '已断开',
       openSystem: '打开系统面板',
+      logout: '退出登录',
       connection: label => `连接：${label}`,
       recentActivity: '最近活动',
       viewAllLogs: '查看全部日志 →',

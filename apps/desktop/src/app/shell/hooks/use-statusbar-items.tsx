@@ -6,17 +6,7 @@ import type { CommandCenterSection } from '@/app/command-center'
 import { GatewayMenuPanel } from '@/app/shell/gateway-menu-panel'
 import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { useI18n } from '@/i18n'
-import {
-  Activity,
-  AlertCircle,
-  ChevronDown,
-  Clock,
-  Command,
-  Hash,
-  Loader2,
-  Zap,
-  ZapFilled
-} from '@/lib/icons'
+import { Activity, AlertCircle, ChevronDown, Clock, Command, Hash, Loader2, Zap, ZapFilled } from '@/lib/icons'
 import { formatModelStatusLabel } from '@/lib/model-status-label'
 import type { RuntimeReadinessResult } from '@/lib/runtime-readiness'
 import { contextBarLabel, LiveDuration, usageContextLabel } from '@/lib/statusbar'
@@ -50,6 +40,7 @@ interface StatusbarItemsOptions {
   gatewayState: string
   inferenceStatus: RuntimeReadinessResult | null
   modelMenuContent?: ReactNode
+  onLogout?: () => void
   openCommandCenterSection: (section: CommandCenterSection) => void
   freshDraftReady: boolean
   requestGateway: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>
@@ -63,6 +54,7 @@ export function useStatusbarItems({
   gatewayState,
   inferenceStatus,
   modelMenuContent,
+  onLogout,
   openCommandCenterSection,
   freshDraftReady,
   requestGateway,
@@ -131,10 +123,11 @@ export function useStatusbarItems({
       <GatewayMenuPanel
         gatewayState={gatewayState}
         inferenceStatus={inferenceStatus}
+        onLogout={onLogout}
         onOpenSystem={() => openCommandCenterSection('system')}
       />
     ),
-    [gatewayState, inferenceStatus, openCommandCenterSection]
+    [gatewayState, inferenceStatus, onLogout, openCommandCenterSection]
   )
 
   const gatewayOpen = gatewayState === 'open'
@@ -293,13 +286,18 @@ export function useStatusbarItems({
               variant: 'action' as const
             })
       },
-      clientVersionItem,
+      clientVersionItem
     ],
     [
       busy,
       contextBar,
       contextUsage,
       copy,
+      currentFastMode,
+      currentModel,
+      currentProvider,
+      currentReasoningEffort,
+      modelMenuContent,
       sessionStartedAt,
       showYoloToggle,
       toggleYolo,

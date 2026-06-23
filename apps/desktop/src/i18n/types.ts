@@ -1219,6 +1219,7 @@ export interface Translations {
       checkingInference: string
       disconnected: string
       openSystem: string
+      logout: string
       connection: (label: string) => string
       recentActivity: string
       viewAllLogs: string
