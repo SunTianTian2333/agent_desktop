@@ -6,10 +6,8 @@ import { translateNow } from '@/i18n'
 import { desktopDefaultCwd } from '@/lib/desktop-fs'
 import { isGatewayReauthRequired, resolveGatewayWsUrl } from '@/lib/gateway-ws-url'
 import {
-  $desktopBoot,
   applyDesktopBootProgress,
   completeDesktopBoot,
-  failDesktopBoot,
   setDesktopBootStep
 } from '@/store/boot'
 import {
@@ -23,7 +21,7 @@ import {
   setPrimaryGateway,
   touchSecondaryGateways
 } from '@/store/gateway'
-import { notify, notifyError } from '@/store/notifications'
+import { notifyError } from '@/store/notifications'
 import { $activeGatewayProfile, normalizeProfileKey, touchActiveGatewayBackend } from '@/store/profile'
 import {
   $activeSessionId,
@@ -40,8 +38,11 @@ import {
 } from '@/store/session'
 import type { RpcEvent } from '@/types/hermes'
 
+const MAX_REMOTE_RECONNECT_ATTEMPTS = 3
+
 interface GatewayBootOptions {
   handleGatewayEvent: (event: RpcEvent) => void
+  onLoginRequired?: () => void
   onConnectionReady: (
     connection: Awaited<ReturnType<NonNullable<typeof window.hermesDesktop>['getConnection']>> | null
   ) => void
@@ -52,6 +53,7 @@ interface GatewayBootOptions {
 
 export function useGatewayBoot({
   handleGatewayEvent,
+  onLoginRequired,
   onConnectionReady,
   onGatewayReady,
   refreshHermesConfig,
@@ -59,6 +61,7 @@ export function useGatewayBoot({
 }: GatewayBootOptions) {
   const callbacksRef = useRef({
     handleGatewayEvent,
+    onLoginRequired,
     onConnectionReady,
     onGatewayReady,
     refreshHermesConfig,
@@ -67,6 +70,7 @@ export function useGatewayBoot({
 
   callbacksRef.current = {
     handleGatewayEvent,
+    onLoginRequired,
     onConnectionReady,
     onGatewayReady,
     refreshHermesConfig,
@@ -83,8 +87,8 @@ export function useGatewayBoot({
     }
 
     if (!desktop) {
-      failDesktopBoot('Desktop IPC bridge is unavailable.')
       setSessionsLoading(false)
+      callbacksRef.current.onLoginRequired?.()
 
       return () => void (cancelled = true)
     }
@@ -101,6 +105,7 @@ export function useGatewayBoot({
     let reconnecting = false
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let reconnectAttempt = 0
+    let returningToLogin = false
     // Surface "sign in again" once per disconnect episode, not on every backoff
     // tick — a stale OAuth ticket fails every attempt and would otherwise stack
     // identical error toasts (and their haptics). Reset on the next clean open.
@@ -140,6 +145,20 @@ export function useGatewayBoot({
 
         return refreshed
       }
+    }
+
+    const returnToLogin = async () => {
+      if (returningToLogin || cancelled) {
+        return
+      }
+
+      returningToLogin = true
+      clearReconnectTimer()
+      gateway.close()
+      publish(null)
+      setSessionsLoading(false)
+      callbacksRef.current.onLoginRequired?.()
+      await desktop.auth?.logout?.().catch(() => undefined)
     }
 
     const attemptReconnect = async () => {
@@ -193,13 +212,23 @@ export function useGatewayBoot({
         reconnecting = false
 
         if (!cancelled && !gatewayOpen()) {
-          scheduleReconnect()
+          if (reconnectAttempt >= MAX_REMOTE_RECONNECT_ATTEMPTS) {
+            void returnToLogin()
+          } else {
+            scheduleReconnect()
+          }
         }
       }
     }
 
     function scheduleReconnect() {
       if (cancelled || reconnecting || reconnectTimer !== null || gatewayOpen()) {
+        return
+      }
+
+      if (reconnectAttempt >= MAX_REMOTE_RECONNECT_ATTEMPTS) {
+        void returnToLogin()
+
         return
       }
 
@@ -323,88 +352,97 @@ export function useGatewayBoot({
     })
 
     const offExit = desktop.onBackendExit(() => {
-      if ($desktopBoot.get().running || $desktopBoot.get().visible) {
-        failDesktopBoot(translateNow('boot.errors.backgroundExitedDuringStartup'))
+      if (!cancelled) {
+        void returnToLogin()
       }
-
-      notify({
-        kind: 'error',
-        title: translateNow('boot.errors.backendStopped'),
-        message: translateNow('boot.errors.backgroundExited'),
-        durationMs: 0
-      })
     })
 
     async function boot() {
-      try {
-        const conn = await desktop.getConnection()
-
-        if (cancelled) {
-          return
-        }
-
-        setDesktopBootStep({
-          phase: 'renderer.gateway.connect',
-          message: translateNow('boot.steps.connectingGateway'),
-          progress: 95
-        })
-        // Mint a fresh WS URL right before connecting. For OAuth gateways the
-        // ticket is single-use with a short TTL, so the ticket baked into
-        // conn.wsUrl is stale; resolveGatewayWsUrl() re-mints it and, on
-        // failure, throws a reauth error rather than connecting with a dead
-        // ticket (which would surface as an opaque "connection closed").
-        await connectGateway(conn)
-
-        if (cancelled) {
-          return
-        }
-
-        // Record which profile the primary (window) backend booted as, so
-        // same-profile resumes are no-op swaps and any reconnect targets the
-        // right backend. Best-effort: a missing preference means "default".
+      for (let attempt = 0; attempt < MAX_REMOTE_RECONNECT_ATTEMPTS; attempt += 1) {
         try {
-          const pref = await desktop.profile?.get?.()
-          const profileKey = (pref?.profile ?? '').trim() || 'default'
-          $activeGatewayProfile.set(profileKey)
-          setPrimaryGateway(gateway, profileKey)
-          void ensureGatewayForProfile(profileKey)
-        } catch {
-          $activeGatewayProfile.set('default')
-        }
+          const conn = await desktop.getConnection()
 
-        setDesktopBootStep({
-          phase: 'renderer.config',
-          message: translateNow('boot.steps.loadingSettings'),
-          progress: 97
-        })
-        await ensureDefaultWorkspaceCwd()
-        const remoteDefault = await desktopDefaultCwd().catch(() => null)
+          if (cancelled) {
+            return
+          }
 
-        if (remoteDefault?.cwd && !$activeSessionId.get() && !$currentCwd.get()) {
-          setCurrentCwd(remoteDefault.cwd)
-          setCurrentBranch(remoteDefault.branch || '')
-        }
+          setDesktopBootStep({
+            phase: 'renderer.gateway.connect',
+            message: translateNow('boot.steps.connectingGateway'),
+            progress: 95
+          })
+          // Mint a fresh WS URL right before connecting. For OAuth gateways the
+          // ticket is single-use with a short TTL, so the ticket baked into
+          // conn.wsUrl is stale; resolveGatewayWsUrl() re-mints it and, on
+          // failure, throws a reauth error rather than connecting with a dead
+          // ticket (which would surface as an opaque "connection closed").
+          await connectGateway(conn)
 
-        await callbacksRef.current.refreshHermesConfig()
+          if (cancelled) {
+            return
+          }
 
-        if (cancelled) {
+          // Record which profile the primary (window) backend booted as, so
+          // same-profile resumes are no-op swaps and any reconnect targets the
+          // right backend. Best-effort: a missing preference means "default".
+          try {
+            const pref = await desktop.profile?.get?.()
+            const profileKey = (pref?.profile ?? '').trim() || 'default'
+            $activeGatewayProfile.set(profileKey)
+            setPrimaryGateway(gateway, profileKey)
+            void ensureGatewayForProfile(profileKey)
+          } catch {
+            $activeGatewayProfile.set('default')
+          }
+
+          setDesktopBootStep({
+            phase: 'renderer.config',
+            message: translateNow('boot.steps.loadingSettings'),
+            progress: 97
+          })
+          await ensureDefaultWorkspaceCwd()
+          const remoteDefault = await desktopDefaultCwd().catch(() => null)
+
+          if (remoteDefault?.cwd && !$activeSessionId.get() && !$currentCwd.get()) {
+            setCurrentCwd(remoteDefault.cwd)
+            setCurrentBranch(remoteDefault.branch || '')
+          }
+
+          await callbacksRef.current.refreshHermesConfig()
+
+          if (cancelled) {
+            return
+          }
+
+          setDesktopBootStep({
+            phase: 'renderer.sessions',
+            message: translateNow('boot.steps.loadingSessions'),
+            progress: 99
+          })
+          await callbacksRef.current.refreshSessions()
+          completeDesktopBoot()
+          bootCompleted = true
+
           return
-        }
+        } catch (err) {
+          if (cancelled) {
+            return
+          }
 
-        setDesktopBootStep({
-          phase: 'renderer.sessions',
-          message: translateNow('boot.steps.loadingSessions'),
-          progress: 99
-        })
-        await callbacksRef.current.refreshSessions()
-        completeDesktopBoot()
-        bootCompleted = true
-      } catch (err) {
-        if (!cancelled) {
-          const message = err instanceof Error ? err.message : String(err)
-          failDesktopBoot(message)
+          if (attempt < MAX_REMOTE_RECONNECT_ATTEMPTS - 1) {
+            setDesktopBootStep({
+              phase: 'renderer.gateway.reconnect',
+              message: `正在重新连接 AgentOS (${attempt + 1}/${MAX_REMOTE_RECONNECT_ATTEMPTS})`,
+              progress: 95
+            })
+
+            await new Promise(resolve => setTimeout(resolve, Math.min(4_000, 1_000 * 2 ** attempt)))
+
+            continue
+          }
+
           notifyError(err, translateNow('boot.errors.desktopBootFailed'))
-          setSessionsLoading(false)
+          await returnToLogin()
         }
       }
     }

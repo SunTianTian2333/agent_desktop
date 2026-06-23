@@ -6,16 +6,15 @@ import { $gatewayState } from '@/store/session'
 
 import { useGatewayBoot } from './use-gateway-boot'
 
-// End-to-end-ish repro of the "remote VPS → stuck on CONNECTING, no Settings"
+// End-to-end-ish repro of the "remote VPS → stuck on CONNECTING, no login"
 // bug that drives the REAL useGatewayBoot hook + REAL HermesGateway through a
 // fake WebSocket we fully control. No Docker / no real port: from the desktop's
 // point of view a "remote VPS" is just a WebSocket that opens once and later
 // refuses to reopen, so that is exactly (and only) what we fake.
 //
-// The previous test (gateway-connecting-overlay.test.tsx) hand-set the stores
-// and asserted the overlays; this one proves the HOOK actually PRODUCES that
-// stuck store combo — closing the "inferred by reading code" gap on the
-// post-boot reconnect loop.
+// This proves the hook owns the recovery path: it retries a dropped remote
+// connection, then returns to login instead of leaving the user on a dead-end
+// recovery surface.
 
 type Listener = (ev: unknown) => void
 
@@ -106,9 +105,10 @@ function fakeDesktop() {
   }
 }
 
-function Harness() {
+function Harness({ onLoginRequired }: { onLoginRequired?: () => void }) {
   useGatewayBoot({
     handleGatewayEvent: () => undefined,
+    onLoginRequired,
     onConnectionReady: () => undefined,
     onGatewayReady: () => undefined,
     refreshHermesConfig: async () => undefined,
@@ -164,7 +164,7 @@ async function advanceBackoff() {
 }
 
 describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => {
-  it('refreshes the remote token URL and retries once before surfacing the boot failure overlay', async () => {
+  it('refreshes the remote token URL and retries once before completing boot', async () => {
     const desktop = fakeDesktop()
     let mintCount = 0
     desktop.getGatewayWsUrl = vi.fn(async () => {
@@ -177,9 +177,11 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
 
     render(<Harness />)
 
-    for (let i = 0; i < 5; i += 1) {
-      await flushAsync()
-    }
+    await flushAsync()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    await flushAsync()
 
     expect($gatewayState.get()).toBe('open')
     expect($desktopBoot.get().error).toBeNull()
@@ -190,24 +192,31 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     ])
   })
 
-  it('INITIAL boot against a dead VPS: getConnection hangs (waitForHermes) → app sits in the connecting combo, then fails', async () => {
+  it('returns to login after initial boot fails three times', async () => {
     // The report's actual path: a fresh launch pointed at an unreachable VPS.
     // startHermes()'s remote branch awaits waitForAgentOS() for 45s before it
     // throws, so the renderer's `await desktop.getConnection()` stays pending
     // that whole window. During it: gatewayState is still 'idle' (connect was
     // never reached) and boot.error is null → connecting=true → the fullscreen
-    // CONNECTING overlay, latched, blocking Settings.
+    // CONNECTING overlay, latched, blocking the login fallback.
     let rejectConn: (e: Error) => void = () => undefined
+    let connectionAttempts = 0
     const desktop = fakeDesktop()
-    desktop.getConnection = vi.fn(
-      () =>
-        new Promise((_resolve, reject) => {
+    desktop.getConnection = vi.fn(() => {
+      connectionAttempts += 1
+
+      if (connectionAttempts === 1) {
+        return new Promise((_resolve, reject) => {
           rejectConn = reject
         })
-    )
-    ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
+      }
 
-    render(<Harness />)
+      return Promise.reject(new Error('AgentOS backend did not become ready: timeout'))
+    })
+    ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
+    const onLoginRequired = vi.fn()
+
+    render(<Harness onLoginRequired={onLoginRequired} />)
     await flushAsync()
 
     // getConnection is still pending — the dead-VPS wait. No socket was ever
@@ -215,20 +224,23 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     expect(FakeWebSocket.instances).toHaveLength(0)
     expect($gatewayState.get()).not.toBe('open')
     expect($desktopBoot.get().error).toBeNull()
-    // ^ connecting === true here → fullscreen CONNECTING, no Settings.
+    // ^ connecting === true here → fullscreen CONNECTING, no login fallback yet.
 
-    // After ~45s waitForHermes gives up and getConnection rejects → boot()
-    // catch → failDesktopBoot → the BootFailureOverlay recovery surface.
+    // After the dead-VPS wait gives up, the hook retries, then returns to the
+    // login screen instead of setting boot.error and showing BootFailureOverlay.
     await act(async () => {
       rejectConn(new Error('AgentOS backend did not become ready: timeout'))
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(6_000)
     })
 
-    expect($desktopBoot.get().error).toBeTruthy()
+    expect(desktop.getConnection).toHaveBeenCalledTimes(3)
+    expect(onLoginRequired).toHaveBeenCalledTimes(1)
+    expect($desktopBoot.get().error).toBeNull()
   })
 
-  it('a remote that drops post-boot keeps looping with NO boot.error (the dead-end CONNECTING combo)', async () => {
-    render(<Harness />)
+  it('a remote that drops post-boot retries without setting boot.error before the limit', async () => {
+    const onLoginRequired = vi.fn()
+    render(<Harness onLoginRequired={onLoginRequired} />)
     await flushAsync()
 
     // Initial boot connected.
@@ -242,21 +254,24 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     act(() => FakeWebSocket.instances[0].drop())
     await flushAsync()
 
-    // Burn a couple backoff cycles BEFORE the escalation threshold (<6 attempts,
-    // ~the first ~15s). This is the window where stock and fixed behave the
-    // same: socket down, hook retrying, gatewayState non-open, boot.error still
-    // null → CONNECTING covers the screen with no recovery surface. (Past ~45s
-    // the fix raises boot.error; that's asserted in the next test.)
-    await advanceBackoff()
+    // Burn one backoff cycle before the login fallback threshold. The socket is
+    // down and the hook is retrying, but boot.error stays null so the old
+    // BootFailureOverlay path is not activated.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    await flushAsync()
 
     expect($gatewayState.get()).not.toBe('open')
+    expect(onLoginRequired).not.toHaveBeenCalled()
     expect($desktopBoot.get().error).toBeNull()
     // It is actively retrying, not idle — more sockets were minted.
     expect(FakeWebSocket.instances.length).toBeGreaterThan(1)
   })
 
-  it('keeps refreshing and reconnecting after a prolonged remote drop without showing boot failure', async () => {
-    render(<Harness />)
+  it('returns to login after three failed post-boot reconnects', async () => {
+    const onLoginRequired = vi.fn()
+    render(<Harness onLoginRequired={onLoginRequired} />)
     await flushAsync()
     expect($desktopBoot.get().error).toBeNull()
 
@@ -264,34 +279,39 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     act(() => FakeWebSocket.instances[0].drop())
     await flushAsync()
 
-    // Walk the backoff past the >=6 attempt threshold (~45s of failures).
+    // Walk the backoff past the three reconnect attempts.
     for (let i = 0; i < 8; i += 1) {
       await advanceBackoff()
     }
 
     expect($gatewayState.get()).not.toBe('open')
+    expect(onLoginRequired).toHaveBeenCalledTimes(1)
     expect($desktopBoot.get().error).toBeNull()
   })
 
-  it('a successful reconnect after a prolonged remote drop keeps boot healthy', async () => {
-    render(<Harness />)
+  it('a successful reconnect before the third failure keeps boot healthy', async () => {
+    const onLoginRequired = vi.fn()
+    render(<Harness onLoginRequired={onLoginRequired} />)
     await flushAsync()
 
     FakeWebSocket.mode = 'fail'
     act(() => FakeWebSocket.instances[0].drop())
     await flushAsync()
 
-    for (let i = 0; i < 8; i += 1) {
-      await advanceBackoff()
-    }
-
-    expect($desktopBoot.get().error).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    await flushAsync()
 
     // The remote comes back: next reconnect attempt opens.
     FakeWebSocket.mode = 'open'
-    await advanceBackoff()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+    })
+    await flushAsync()
 
     expect($gatewayState.get()).toBe('open')
+    expect(onLoginRequired).not.toHaveBeenCalled()
     expect($desktopBoot.get().error).toBeNull()
   })
 })

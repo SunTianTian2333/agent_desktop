@@ -4880,10 +4880,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
     // early-out only when neither cookie is present, then mint a ws-ticket as
     // the authoritative liveness check.
     if (!(await hasLiveOauthSession(baseUrl))) {
-      const err = new Error(
-        'Remote AgentOS gateway uses OAuth, but you are not signed in. ' +
-          'Open Settings → Gateway and click "Sign in", or switch back to Local.'
-      )
+      const err = new Error('远程登录状态已失效，请重新登录。')
       err.needsOauthLogin = true
       throw err
     }
@@ -4892,9 +4889,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
     try {
       ticket = await mintGatewayWsTicket(baseUrl)
     } catch (error) {
-      const err = new Error(
-        'Your remote gateway session has expired. ' + 'Open Settings → Gateway and click "Sign in" again.'
-      )
+      const err = new Error('远程登录状态已过期，请重新登录。')
       err.needsOauthLogin = true
       err.cause = error
       throw err
@@ -4912,10 +4907,7 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
   }
 
   if (!token) {
-    throw new Error(
-      'Remote AgentOS gateway is selected, but no session token is saved. ' +
-        'Open Settings → Gateway and save a token, or switch back to Local.'
-    )
+    throw new Error('远程连接需要账号密码登录，请重新登录。')
   }
 
   return {
