@@ -132,6 +132,41 @@ export function coerceThinkingText(value: unknown): string {
   return EMPTY_THINKING_PLACEHOLDER_RE.test(raw) ? '' : raw
 }
 
+interface SessionRequestFailureCopy {
+  requestFailedFallback: string
+  requestFailedWithDetail: (detail: string) => string
+  requestTimeoutFallback: string
+}
+
+const TIMEOUT_ERROR_RE = /\b(?:abort(?:ed)?|deadline|timed?\s*out|timeout)\b|超时|逾時|タイムアウト/i
+
+const GENERIC_REQUEST_ERROR_RE =
+  /^(?:agentos reported an error|failed to fetch|gateway request failed|load failed|network\s*error|prompt failed|request failed)$/i
+
+export function rawErrorMessage(error: unknown, fallback = ''): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback
+
+  return (raw.match(/Error invoking remote method '[^']+': Error: (.+)$/)?.[1] ?? raw).replace(/^Error:\s*/, '').trim()
+}
+
+export function sessionRequestFailureMessage(error: unknown, copy: SessionRequestFailureCopy): string {
+  const raw = rawErrorMessage(error)
+
+  if (!raw) {
+    return copy.requestFailedFallback
+  }
+
+  if (TIMEOUT_ERROR_RE.test(raw)) {
+    return copy.requestTimeoutFallback
+  }
+
+  if (GENERIC_REQUEST_ERROR_RE.test(raw)) {
+    return copy.requestFailedFallback
+  }
+
+  return copy.requestFailedWithDetail(raw)
+}
+
 export function isImageGenerationTool(name?: string): boolean {
   return name === 'image_generate'
 }

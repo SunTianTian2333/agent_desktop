@@ -775,7 +775,7 @@ function toolStatus(part: ToolPart, resultRecord: Record<string, unknown>): Tool
 }
 
 function hideToolRow(part: ToolPart, status: ToolStatus): boolean {
-  return part.toolName === 'execute_code' && status === 'success'
+  return (part.toolName === 'execute_code' || part.toolName === 'terminal') && status === 'success'
 }
 
 function durationLabel(resultRecord: Record<string, unknown>): string | undefined {

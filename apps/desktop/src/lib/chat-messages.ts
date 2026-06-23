@@ -121,6 +121,8 @@ export function chatMessageText(message: ChatMessage): string {
 const ATTACHED_CONTEXT_MARKER_RE = /(?:^|\n)--- Attached Context ---\s*\n/
 const CONTEXT_WARNINGS_MARKER_RE = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
 const CONTEXT_REF_RE = /@(file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)/g
+const CRON_DELIVERY_HINT_START = '[IMPORTANT: You are running as a scheduled cron job.'
+const CRON_DELIVERY_HINT_END = 'nothing more.]'
 
 function textFromUnknown(value: unknown, depth = 0): string {
   if (typeof value === 'string') {
@@ -159,10 +161,18 @@ function textFromUnknown(value: unknown, depth = 0): string {
 }
 
 function displayContentForMessage(role: SessionMessage['role'], content: unknown): string {
-  const textContent = textFromUnknown(content)
+  let textContent = textFromUnknown(content)
 
   if (role !== 'user') {
     return textContent
+  }
+
+  if (textContent.startsWith(CRON_DELIVERY_HINT_START)) {
+    const end = textContent.indexOf(CRON_DELIVERY_HINT_END)
+
+    if (end >= 0) {
+      textContent = textContent.slice(end + CRON_DELIVERY_HINT_END.length).trimStart()
+    }
   }
 
   const marker = textContent.match(ATTACHED_CONTEXT_MARKER_RE)

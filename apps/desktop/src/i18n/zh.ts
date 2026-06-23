@@ -2134,6 +2134,10 @@ export const zh: Translations = {
     sessionUnavailable: '会话不可用',
     createSessionFailed: '无法创建新会话',
     promptFailed: '提示词发送失败',
+    requestFailedFallback: '请求失败了，请稍后重试。如果问题持续出现，请检查网关或网络连接。',
+    requestFailedWithDetail: detail =>
+      `请求失败了，请稍后重试。如果问题持续出现，请检查网关或网络连接。\n\n错误详情：${detail}`,
+    requestTimeoutFallback: '请求超时了，请稍后重试。如果问题持续出现，请检查网关或网络连接。',
     providerCredentialRequired: '发送第一条消息前请先添加提供方凭据。',
     emptySlashCommand: '空 slash 命令',
     desktopCommands: '桌面端命令',

@@ -82,6 +82,19 @@ describe('toChatMessages', () => {
     expect(chatMessageText(message)).toBe('@file:tsconfig.tsbuildinfo\n\nwhat is this file')
   })
 
+  it('hides scheduled cron delivery instructions from user message display', () => {
+    const [message] = toChatMessages([
+      {
+        role: 'user',
+        content:
+          '[IMPORTANT: You are running as a scheduled cron job. DELIVERY: Your final response will be automatically delivered to the user — do NOT use send_message or try to deliver the output yourself. Just produce your report/output as your final response and the system handles the rest. SILENT: If there is genuinely nothing new to report, respond with exactly "[SILENT]" (nothing else) to suppress delivery. Never combine [SILENT] with content — either report your findings normally, or say [SILENT] and nothing more.]\n\n标题：高考\n内容：高考结束',
+        timestamp: 1
+      }
+    ])
+
+    expect(chatMessageText(message)).toBe('标题：高考\n内容：高考结束')
+  })
+
   it('renders MEDIA tags as assistant attachment links', () => {
     const [message] = toChatMessages([
       {

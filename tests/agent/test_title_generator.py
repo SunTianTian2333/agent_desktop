@@ -23,7 +23,7 @@ class TestGenerateTitle:
             title = generate_title("help me fix this import", "Sure, let me check...")
             assert title == "Debugging Python Import Errors"
 
-    def test_default_prompt_matches_user_language(self):
+    def test_default_prompt_requests_simplified_chinese(self):
         mock_response = MagicMock()
         mock_response.choices = [MagicMock()]
         mock_response.choices[0].message.content = "Some Title"
@@ -32,7 +32,8 @@ class TestGenerateTitle:
             generate_title("質問です", "回答です")
 
         system_prompt = llm.call_args.kwargs["messages"][0]["content"]
-        assert "same language the user is writing in" in system_prompt
+        assert "Simplified Chinese" in system_prompt
+        assert "same language the user is writing in" not in system_prompt
 
     def test_configured_language_pins_prompt(self):
         mock_response = MagicMock()
@@ -76,6 +77,15 @@ class TestGenerateTitle:
         with patch("agent.title_generator.call_llm", return_value=mock_response):
             title = generate_title("my pod keeps crashing", "Let me look...")
             assert title == "Kubernetes Pod Debugging"
+
+    def test_strips_chinese_title_prefix_and_trailing_punctuation(self):
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock()]
+        mock_response.choices[0].message.content = "标题：高考提醒。"
+
+        with patch("agent.title_generator.call_llm", return_value=mock_response):
+            title = generate_title("标题：高考\n内容：高考结束", "我来查询")
+            assert title == "高考提醒"
 
     def test_truncates_long_titles(self):
         mock_response = MagicMock()

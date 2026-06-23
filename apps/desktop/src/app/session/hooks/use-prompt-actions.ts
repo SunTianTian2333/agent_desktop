@@ -11,6 +11,8 @@ import {
   parseCommandDispatch,
   parseSlashCommand,
   pathLabel,
+  rawErrorMessage,
+  sessionRequestFailureMessage,
   sessionTitle,
   SLASH_COMMAND_RE
 } from '@/lib/chat-runtime'
@@ -58,8 +60,8 @@ import { clearSessionSubagents } from '@/store/subagents'
 import { clearSessionTodos } from '@/store/todos'
 
 import type {
-  ClientSessionState,
   BrowserManageResponse,
+  ClientSessionState,
   FileAttachResponse,
   HandoffFailResponse,
   HandoffRequestResponse,
@@ -108,9 +110,7 @@ function isProviderSetupError(error: unknown) {
 }
 
 function inlineErrorMessage(error: unknown, fallback: string): string {
-  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : fallback
-
-  return (raw.match(/Error invoking remote method '[^']+': Error: (.+)$/)?.[1] ?? raw).replace(/^Error:\s*/, '').trim()
+  return rawErrorMessage(error, fallback)
 }
 
 function isSessionNotFoundError(error: unknown): boolean {
@@ -747,7 +747,7 @@ export function usePromptActions({
           return false
         }
 
-        const message = inlineErrorMessage(err, copy.promptFailed)
+        const message = sessionRequestFailureMessage(err, copy)
 
         updateSessionState(sessionId, state => ({
           ...state,
@@ -780,6 +780,7 @@ export function usePromptActions({
     },
     [
       activeSessionId,
+      activeSessionIdRef,
       busyRef,
       copy,
       createBackendSessionForSend,
@@ -1391,6 +1392,7 @@ export function usePromptActions({
 
   const cancelRun = useCallback(async () => {
     const sessionId = activeSessionId || activeSessionIdRef.current
+
     const releaseBusy = () => {
       setMutableRef(busyRef, false)
       setBusy(false)

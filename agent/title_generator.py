@@ -20,9 +20,10 @@ FailureCallback = Callable[[str, BaseException], None]
 TitleCallback = Callable[[str], None]
 
 _TITLE_PROMPT = (
-    "Generate a short, descriptive title (3-7 words) for a conversation that starts with the "
+    "Generate a short, descriptive Simplified Chinese title for a conversation that starts with the "
     "following exchange. The title should capture the main topic or intent. "
-    "Write the title in the same language the user is writing in. "
+    "Use concise Chinese wording, around 4-12 Chinese characters when possible; keep product names, "
+    "proper nouns, or acronyms such as Slack and AI only when they are necessary. "
     "Return ONLY the title text, nothing else. No quotes, no punctuation at the end, no prefixes."
 )
 
@@ -35,7 +36,7 @@ _TITLE_PROMPT_PINNED_LANGUAGE = (
 
 
 def _title_language() -> str:
-    """Return configured title language, or empty string to match the user."""
+    """Return configured title language, or empty string to use Simplified Chinese."""
     try:
         from hermes_cli.config import load_config
 
@@ -90,8 +91,12 @@ def generate_title(
         title = (response.choices[0].message.content or "").strip()
         # Clean up: remove quotes, trailing punctuation, prefixes like "Title: "
         title = title.strip('"\'')
-        if title.lower().startswith("title:"):
-            title = title[6:].strip()
+        lower_title = title.lower()
+        for prefix in ("title:", "title：", "标题:", "标题："):
+            if lower_title.startswith(prefix):
+                title = title[len(prefix) :].strip()
+                break
+        title = title.rstrip(".。!！?？;；:：").strip()
         # Enforce reasonable length
         if len(title) > 80:
             title = title[:77] + "..."

@@ -1480,6 +1480,9 @@ export interface Translations {
     sessionUnavailable: string
     createSessionFailed: string
     promptFailed: string
+    requestFailedFallback: string
+    requestFailedWithDetail: (detail: string) => string
+    requestTimeoutFallback: string
     providerCredentialRequired: string
     emptySlashCommand: string
     desktopCommands: string

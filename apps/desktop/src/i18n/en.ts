@@ -1845,6 +1845,12 @@ export const en: Translations = {
     sessionUnavailable: 'Session unavailable',
     createSessionFailed: 'Could not create a new session',
     promptFailed: 'Prompt failed',
+    requestFailedFallback:
+      'The request failed. Please try again in a moment. If it keeps happening, check the gateway or network connection.',
+    requestFailedWithDetail: detail =>
+      `The request failed. Please try again in a moment. If it keeps happening, check the gateway or network connection.\n\nDetails: ${detail}`,
+    requestTimeoutFallback:
+      'The request timed out. Please try again in a moment. If it keeps happening, check the gateway or network connection.',
     providerCredentialRequired: 'Add a provider credential before sending your first message.',
     emptySlashCommand: 'empty slash command',
     desktopCommands: 'Desktop commands',

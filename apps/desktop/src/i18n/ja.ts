@@ -1976,6 +1976,12 @@ export const ja = defineLocale({
     sessionUnavailable: 'セッションが利用できません',
     createSessionFailed: '新しいセッションを作成できませんでした',
     promptFailed: 'プロンプトに失敗しました',
+    requestFailedFallback:
+      'リクエストに失敗しました。少し待ってからもう一度お試しください。続く場合はゲートウェイまたはネットワーク接続を確認してください。',
+    requestFailedWithDetail: detail =>
+      `リクエストに失敗しました。少し待ってからもう一度お試しください。続く場合はゲートウェイまたはネットワーク接続を確認してください。\n\n詳細：${detail}`,
+    requestTimeoutFallback:
+      'リクエストがタイムアウトしました。少し待ってからもう一度お試しください。続く場合はゲートウェイまたはネットワーク接続を確認してください。',
     providerCredentialRequired: '最初のメッセージを送信する前にプロバイダー認証情報を追加してください。',
     emptySlashCommand: '空のスラッシュコマンド',
     desktopCommands: 'デスクトップコマンド',

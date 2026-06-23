@@ -83,8 +83,8 @@ describe('buildToolView terminal exit-code status', () => {
   })
 })
 
-describe('buildToolView execute_code visibility', () => {
-  it('hides successful internal code execution rows', () => {
+describe('buildToolView internal tool visibility', () => {
+  it('hides successful code execution rows', () => {
     const view = buildToolView(
       part({
         args: { code: 'import json\nprint("ok")' },
@@ -96,6 +96,20 @@ describe('buildToolView execute_code visibility', () => {
 
     expect(view.hidden).toBe(true)
     expect(view.title).toContain('Ran code')
+  })
+
+  it('hides successful terminal command rows', () => {
+    const view = buildToolView(
+      part({
+        args: { command: 'curl -sL https://news.google.com/rss/search?q=gaokao' },
+        result: { stdout: '<rss />', exit_code: 0 },
+        toolName: 'terminal'
+      }),
+      ''
+    )
+
+    expect(view.hidden).toBe(true)
+    expect(view.title).toContain('Ran')
   })
 
   it('keeps failed code execution rows visible', () => {

@@ -2,12 +2,23 @@ import { describe, expect, it } from 'vitest'
 
 import type { ComposerAttachment } from '@/store/composer'
 
-import { coerceThinkingText, optimisticAttachmentRef, parseCommandDispatch } from './chat-runtime'
+import {
+  coerceThinkingText,
+  optimisticAttachmentRef,
+  parseCommandDispatch,
+  sessionRequestFailureMessage
+} from './chat-runtime'
 
 const DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANS'
 
 function attachment(overrides: Partial<ComposerAttachment> & Pick<ComposerAttachment, 'kind'>): ComposerAttachment {
   return { id: 'a', label: 'file.png', ...overrides }
+}
+
+const requestErrorCopy = {
+  requestFailedFallback: '请求失败了，请稍后重试。',
+  requestFailedWithDetail: (detail: string) => `请求失败了，请稍后重试。\n\n错误详情：${detail}`,
+  requestTimeoutFallback: '请求超时了，请稍后重试。'
 }
 
 describe('optimisticAttachmentRef', () => {
@@ -34,6 +45,24 @@ describe('optimisticAttachmentRef', () => {
   it('passes non-image attachments straight through to attachmentDisplayText', () => {
     expect(optimisticAttachmentRef(attachment({ kind: 'file', refText: '@file:src/a.ts', previewUrl: DATA_URL }))).toBe(
       '@file:src/a.ts'
+    )
+  })
+})
+
+describe('sessionRequestFailureMessage', () => {
+  it('uses the timeout fallback for timed-out requests', () => {
+    expect(sessionRequestFailureMessage(new Error('request timed out: prompt.submit'), requestErrorCopy)).toBe(
+      '请求超时了，请稍后重试。'
+    )
+  })
+
+  it('uses the generic fallback for generic request failures', () => {
+    expect(sessionRequestFailureMessage(new Error('Failed to fetch'), requestErrorCopy)).toBe('请求失败了，请稍后重试。')
+  })
+
+  it('wraps specific errors in a localized fallback', () => {
+    expect(sessionRequestFailureMessage(new Error('OpenRouter 403'), requestErrorCopy)).toBe(
+      '请求失败了，请稍后重试。\n\n错误详情：OpenRouter 403'
     )
   })
 })

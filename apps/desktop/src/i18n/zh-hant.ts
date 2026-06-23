@@ -1916,6 +1916,10 @@ export const zhHant = defineLocale({
     sessionUnavailable: '工作階段不可用',
     createSessionFailed: '無法建立新工作階段',
     promptFailed: '提示詞傳送失敗',
+    requestFailedFallback: '請求失敗了，請稍後重試。如果問題持續出現，請檢查閘道或網路連線。',
+    requestFailedWithDetail: detail =>
+      `請求失敗了，請稍後重試。如果問題持續出現，請檢查閘道或網路連線。\n\n錯誤詳情：${detail}`,
+    requestTimeoutFallback: '請求逾時了，請稍後重試。如果問題持續出現，請檢查閘道或網路連線。',
     providerCredentialRequired: '傳送第一則訊息前請先新增提供方憑證。',
     emptySlashCommand: '空的斜線指令',
     desktopCommands: '桌面端指令',

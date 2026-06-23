@@ -16,7 +16,12 @@ import {
   textPart,
   upsertToolPart
 } from '@/lib/chat-messages'
-import { coerceGatewayText, coerceThinkingText, normalizePersonalityValue } from '@/lib/chat-runtime'
+import {
+  coerceGatewayText,
+  coerceThinkingText,
+  normalizePersonalityValue,
+  sessionRequestFailureMessage
+} from '@/lib/chat-runtime'
 import { playCompletionSound } from '@/lib/completion-sound'
 import { gatewayEventRequiresSessionId } from '@/lib/gateway-events'
 import {
@@ -154,7 +159,13 @@ const COMPLETION_ERROR_PATTERNS = [
 function completionErrorText(finalText: string): string | null {
   const text = finalText.trim()
 
-  return text && COMPLETION_ERROR_PATTERNS.some(re => re.test(text)) ? text : null
+  return text && COMPLETION_ERROR_PATTERNS.some(re => re.test(text))
+    ? sessionRequestFailureMessage(text, {
+        requestFailedFallback: translateNow('desktop.requestFailedFallback'),
+        requestFailedWithDetail: detail => translateNow('desktop.requestFailedWithDetail', detail),
+        requestTimeoutFallback: translateNow('desktop.requestTimeoutFallback')
+      })
+    : null
 }
 
 const SUBAGENT_EVENT_TYPES = new Set([
@@ -1108,7 +1119,12 @@ export function useMessageStream({
           }))
         }
       } else if (event.type === 'error') {
-        const errorMessage = payload?.message || 'AgentOS reported an error'
+        const errorMessage = sessionRequestFailureMessage(payload?.message || '', {
+          requestFailedFallback: translateNow('desktop.requestFailedFallback'),
+          requestFailedWithDetail: detail => translateNow('desktop.requestFailedWithDetail', detail),
+          requestTimeoutFallback: translateNow('desktop.requestTimeoutFallback')
+        })
+
         const looksLikeProviderSetup = isProviderSetupErrorMessage(errorMessage)
 
         // A turn that errors out has also ended — drop any open blocking prompt
