@@ -1073,6 +1073,26 @@ export const zh: Translations = {
         help: '钉钉客户端密钥（App secret）。',
         placeholder: '客户端密钥'
       },
+      DINGTALK_WEBHOOK_URL: {
+        label: '钉钉机器人 Webhook URL（可选）',
+        help: '用于跨平台消息和 cron 投递的静态机器人 Webhook URL。',
+        placeholder: '钉钉机器人 Webhook URL'
+      },
+      DINGTALK_ALLOWED_USERS: {
+        label: '允许的钉钉用户',
+        help: '允许使用机器人的员工或发送者 ID，多个用英文逗号分隔；* 表示允许任何人。',
+        placeholder: '允许的钉钉用户'
+      },
+      DINGTALK_HOME_CHANNEL: {
+        label: '主页会话 ID',
+        help: 'cron 和通知投递的默认钉钉会话 ID。',
+        placeholder: '主页会话 ID'
+      },
+      DINGTALK_HOME_CHANNEL_NAME: {
+        label: '主页会话显示名称',
+        help: '钉钉主页会话的显示名称。',
+        placeholder: '主页会话显示名称'
+      },
       FEISHU_APP_ID: {
         label: 'App ID',
         help: '飞书应用的 App ID。',
@@ -1092,6 +1112,31 @@ export const zh: Translations = {
         label: '校验 Token',
         help: '飞书事件订阅的校验 Token。',
         placeholder: '校验 Token'
+      },
+      FEISHU_DOMAIN: {
+        label: '域名',
+        help: "使用 'feishu'（中国大陆）或 'lark'（国际版）。",
+        placeholder: 'feishu 或 lark'
+      },
+      FEISHU_ALLOWED_USERS: {
+        label: '允许的飞书用户',
+        help: '允许使用机器人的飞书用户 ID，多个用英文逗号分隔。',
+        placeholder: '允许的飞书用户'
+      },
+      FEISHU_ALLOW_ALL_USERS: {
+        label: '允许所有飞书用户',
+        help: '仅用于开发。为 true 时，任何飞书用户都可以触发机器人。',
+        placeholder: 'true 或 false'
+      },
+      FEISHU_HOME_CHANNEL: {
+        label: '主页群聊 ID',
+        help: 'cron 和通知投递的默认飞书群聊 ID。',
+        placeholder: '主页群聊 ID'
+      },
+      FEISHU_HOME_CHANNEL_NAME: {
+        label: '主页群聊显示名称',
+        help: '飞书主页群聊的显示名称。',
+        placeholder: '主页群聊显示名称'
       },
       QQ_APP_ID: {
         label: 'QQ App ID',
