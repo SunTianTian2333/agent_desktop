@@ -319,7 +319,8 @@ const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 const DESKTOP_AUTH_CONFIG_PATH = path.join(app.getPath('userData'), 'auth.json')
-const DEFAULT_BFF_BASE_URL = 'http://192.168.1.100:5001'
+const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'
+// const DEFAULT_BFF_BASE_URL = 'http://115.190.254.114:5001'
 const LOCKED_REMOTE_GATEWAY = null
 const DESKTOP_UPDATE_CONFIG_PATH = path.join(app.getPath('userData'), 'updates.json')
 // active-profile.json records which Hermes profile the desktop launches its
