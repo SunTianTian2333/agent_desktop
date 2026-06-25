@@ -258,7 +258,9 @@ describe('persistGeneratedMedia', () => {
 })
 
 describe('resolveMediaSrc', () => {
-  const resolveLocalMediaCache = vi.fn(async () => ({ cached: false, localPath: null }))
+  const resolveLocalMediaCache = vi.fn(
+    async (): Promise<{ cached: boolean; localPath: null | string }> => ({ cached: false, localPath: null })
+  )
   const api = vi.fn(async () => ({ data_url: 'data:image/png;base64,ZHVtbXk=' }))
 
   beforeEach(() => {
