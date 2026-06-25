@@ -385,21 +385,22 @@ export function ChatSidebar({
 
   // Profile scope = the "workspace switcher" context. Concrete scope shows only
   // that profile's sessions (clean rows, no per-row tags); ALL fans every
-  // profile in, grouped by profile below. Single-profile users land here with
-  // scope === their only profile, so nothing is filtered out.
+  // profile in, grouped by profile below. Single-profile users show every
+  // loaded row — remote hosts may tag sessions with a profile name that doesn't
+  // match the desktop's activeGatewayProfile ('default').
   const visibleSessions = useMemo(() => {
-    const scoped = showAllProfiles
-      ? sessions
-      : sessions.filter(s => normalizeProfileKey(s.profile) === profileScope)
+    if (showAllProfiles || !multiProfile) {
+      return sessions
+    }
+
+    const scoped = sessions.filter(s => normalizeProfileKey(s.profile) === profileScope)
 
     if (!activeSidebarSessionId) {
       return scoped
     }
 
     // Keep the routed chat visible even when its owning profile tag doesn't
-    // match the sidebar scope (common on global-remote Windows builds where
-    // scoped aggregator reads can come back empty while the live session row
-    // carries a different profile field).
+    // match the sidebar scope.
     if (scoped.some(s => s.id === activeSidebarSessionId || s._lineage_root_id === activeSidebarSessionId)) {
       return scoped
     }
@@ -409,7 +410,7 @@ export function ChatSidebar({
     )
 
     return active ? [active, ...scoped] : scoped
-  }, [sessions, showAllProfiles, profileScope, activeSidebarSessionId])
+  }, [sessions, showAllProfiles, multiProfile, profileScope, activeSidebarSessionId])
 
   // Agent session order is pinned to creation time (started_at), NOT activity —
   // a new message must never float a session to the top. Position only changes

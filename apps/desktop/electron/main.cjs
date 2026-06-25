@@ -6602,6 +6602,9 @@ async function interceptSessionRequestForRemote(request) {
 
   if (method === 'GET' && pathname === '/api/profiles/sessions') {
     const remoteProfiles = configuredRemoteProfileNames()
+    if (globalRemoteActive() && remoteProfiles.length === 0) {
+      return globalRemoteSessionList(searchParams)
+    }
     if (remoteProfiles.length === 0) {
       return undefined // no remote profiles → local fast path
     }
@@ -6649,6 +6652,77 @@ async function interceptSessionRequestForRemote(request) {
 
 const rowsOf = data => (Array.isArray(data?.sessions) ? data.sessions : [])
 
+function normalizeProfileKey(name) {
+  const value = String(name ?? '').trim()
+
+  return value || 'default'
+}
+
+// Global-remote hosts (BFF OAuth login) authenticate via cookies, not the
+// session-token header. Route unified session-list reads through
+// fetchJsonForProfile and fall back to the flat /api/sessions endpoint when the
+// cross-profile aggregator is empty or missing — the Windows empty-sidebar report.
+async function globalRemoteSessionList(searchParams) {
+  const limit = Math.max(1, Number(searchParams.get('limit')) || 20)
+  const offset = Math.max(0, Number(searchParams.get('offset')) || 0)
+  const profileFilter = (searchParams.get('profile') || 'all').trim() || 'all'
+  const orderKey = searchParams.get('order') === 'created' ? 'started_at' : 'last_active'
+
+  let meta = { total: 0, profile_totals: {} }
+  let rows = []
+
+  try {
+    meta = await fetchJsonForProfile(null, `/api/profiles/sessions?${searchParams}`)
+    rows = rowsOf(meta)
+  } catch (error) {
+    rememberLog(`[sessions] remote /api/profiles/sessions failed (${error.message}); trying /api/sessions`)
+  }
+
+  if (rows.length === 0) {
+    const qs = new URLSearchParams(searchParams)
+
+    qs.delete('profile')
+
+    try {
+      meta = await fetchJsonForProfile(null, `/api/sessions?${qs}`)
+      rows = rowsOf(meta)
+    } catch (error) {
+      rememberLog(`[sessions] remote /api/sessions fallback failed: ${error.message}`)
+
+      return { sessions: [], total: 0, profile_totals: {} }
+    }
+  }
+
+  for (const s of rows) {
+    if (!s.profile) {
+      s.profile = profileFilter === 'all' ? 'default' : profileFilter
+      s.is_default_profile = normalizeProfileKey(s.profile) === 'default'
+    }
+  }
+
+  if (profileFilter !== 'all') {
+    const scoped = rows.filter(s => normalizeProfileKey(s.profile) === normalizeProfileKey(profileFilter))
+
+    if (scoped.length > 0) {
+      rows = scoped
+    }
+    // Host profile tags may not match the desktop scope — prefer rows over empty.
+  }
+
+  const recency = s => s?.[orderKey] ?? s?.started_at ?? 0
+
+  rows.sort((a, b) => recency(b) - recency(a))
+
+  const total = Number(meta.total) || rows.length
+
+  return {
+    ...meta,
+    sessions: rows.slice(offset, offset + limit),
+    total,
+    profile_totals: meta.profile_totals || {}
+  }
+}
+
 // A remote profile's session list, read from its remote host and tagged with the
 // desktop-facing profile name (the remote's /api/sessions doesn't know it).
 async function remoteSessionList(profile, searchParams) {
@@ -6672,10 +6746,13 @@ async function mergeRemoteProfileSessions(searchParams, remoteProfiles) {
   const order = searchParams.get('order') === 'created' ? 'started_at' : 'last_active'
 
   const primary = await ensureBackend(null)
-  const base = await fetchJson(`${primary.baseUrl}/api/profiles/sessions?${searchParams}`, primary.token, {
-    method: 'GET',
-    timeoutMs: DEFAULT_FETCH_TIMEOUT_MS
-  }).catch(() => ({ sessions: [], total: 0, profile_totals: {} }))
+  let base
+
+  try {
+    base = await requestJsonForProfile(null, `/api/profiles/sessions?${searchParams}`, 'GET')
+  } catch {
+    base = { sessions: [], total: 0, profile_totals: {} }
+  }
 
   // Over-fetch each remote from offset 0 (limit+offset rows) so the merged window
   // is correct for this page — mirrors the primary's per-profile over-fetch.

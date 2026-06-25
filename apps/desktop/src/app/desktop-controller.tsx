@@ -13,7 +13,7 @@ import { openUpdatesWindow, startUpdatePoller, stopUpdatePoller } from '@/store/
 import { useSkinCommand } from '@/themes/use-skin-command'
 
 import { formatRefValue } from '../components/assistant-ui/directive-text'
-import { getCronJobs, getSessionMessages, listAllProfileSessions, type SessionInfo, triggerCronJob } from '../hermes'
+import { getCronJobs, getSessionMessages, listAllProfileSessions, listSessions, type SessionInfo, triggerCronJob } from '../hermes'
 import { type ChatMessage, chatMessageText, preserveLocalAssistantErrors, toChatMessages } from '../lib/chat-messages'
 import { storedSessionIdForNotification } from '../lib/session-ids'
 import {
@@ -42,12 +42,14 @@ import {
   $activeGatewayProfile,
   $freshSessionRequest,
   $profileScope,
+  $profiles,
   ALL_PROFILES,
   normalizeProfileKey,
   refreshActiveProfile
 } from '../store/profile'
 import {
   $activeSessionId,
+  $connection,
   $currentCwd,
   $freshDraftReady,
   $gatewayState,
@@ -446,24 +448,52 @@ export function DesktopController({ onLogout }: DesktopControllerProps) {
       // Scope the fetch to the active profile (not always 'all') so a profile
       // with few recent sessions isn't windowed out of the cross-profile
       // recency page — the empty-history-on-profile-switch bug.
-      const sessionProfile = profileScope === ALL_PROFILES ? 'all' : profileScope
+      // Global-remote hosts (BFF password login on Windows) serve one backend
+      // for every profile; scoped reads often come back empty while profile=all
+      // (or /api/sessions) still has rows. Single-profile users can always use
+      // the unified page safely.
+      const isRemote = $connection.get()?.mode === 'remote'
+      const multiProfile = $profiles.get().length > 1
+      const sessionProfile =
+        profileScope === ALL_PROFILES || isRemote || !multiProfile ? 'all' : profileScope
       const listOptions = { excludeSources: SIDEBAR_EXCLUDED_SOURCES }
 
       let result = await listAllProfileSessions(limit, 1, 'exclude', 'recent', sessionProfile, listOptions)
 
-      // Scoped reads avoid the cross-profile recency windowing bug, but some
-      // remote gateways return an empty page for profile=<name> while the
-      // unified all-profiles aggregate still has rows. Retry once unscoped and
-      // filter client-side before accepting an empty sidebar.
-      if (sessionProfile !== 'all' && result.sessions.length === 0) {
-        const fallback = await listAllProfileSessions(limit, 1, 'exclude', 'recent', 'all', listOptions)
-        const scoped = fallback.sessions.filter(s => normalizeProfileKey(s.profile) === sessionProfile)
+      // Last-resort fallbacks for hosts that reject exclude_sources or only
+      // expose the flat /api/sessions list.
+      if (result.sessions.length === 0) {
+        const withoutSourceFilter = await listAllProfileSessions(
+          limit,
+          1,
+          'exclude',
+          'recent',
+          'all',
+          {}
+        ).catch(() => null)
+
+        if (withoutSourceFilter?.sessions.length) {
+          result = withoutSourceFilter
+        }
+      }
+
+      if (result.sessions.length === 0) {
+        const flat = await listSessions(limit, 1, 'exclude', 'recent').catch(() => null)
+
+        if (flat?.sessions.length) {
+          result = { ...flat, profile_totals: flat.profile_totals ?? {} }
+        }
+      }
+
+      // Multi-profile local scope: filter client-side when we had to widen to all.
+      if (sessionProfile !== 'all' && result.sessions.length > 0) {
+        const scoped = result.sessions.filter(s => normalizeProfileKey(s.profile) === sessionProfile)
 
         if (scoped.length > 0) {
           result = {
-            ...fallback,
+            ...result,
             sessions: scoped,
-            total: fallback.profile_totals?.[sessionProfile] ?? scoped.length
+            total: result.profile_totals?.[sessionProfile] ?? scoped.length
           }
         }
       }
