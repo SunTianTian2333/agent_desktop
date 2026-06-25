@@ -83,6 +83,9 @@ const MEDIA_LINE_RE = /(^|\n)[\t ]*[`"']?MEDIA:\s*(?<line>`[^`\n]+`|"[^"\n]+"|'[
 
 const MEDIA_TAG_RE = /[`"']?MEDIA:\s*(?<inline>`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\S+)[`"']?/g
 
+const MEDIA_PATH_RE =
+  /(?:file:\/\/\/[^\s`"'<>()[\]]+|(?:~?\/|\.\.?\/)[^\s`"'<>()[\]]+|https?:\/\/[^\s`"'<>()[\]]+)\.(?:avi|flac|m4a|mkv|mov|mp3|mp4|ogg|wav|webm)(?:[?#][^\s`"'<>()[\]]*)?/gi
+
 function unquoteMediaPath(value: string): string {
   const trimmed = value.trim()
   const quote = trimmed[0]
@@ -96,8 +99,34 @@ function mediaLink(value: string): string {
   return `[${mediaDisplayLabel(path)}](${mediaMarkdownHref(path)})`
 }
 
+function normalizeDetectedMediaPath(value: string): string {
+  return unquoteMediaPath(value).replace(/[),.;:]+$/g, '')
+}
+
+function appendDetectedMediaLinks(text: string): string {
+  const links: string[] = []
+  const seen = new Set<string>()
+
+  for (const match of text.matchAll(MEDIA_PATH_RE)) {
+    const path = normalizeDetectedMediaPath(match[0] || '')
+
+    if (!path || seen.has(path) || text.includes(mediaMarkdownHref(path))) {
+      continue
+    }
+
+    seen.add(path)
+    links.push(mediaLink(path))
+  }
+
+  if (links.length === 0) {
+    return text
+  }
+
+  return `${text.trimEnd()}\n\n${links.join('\n')}`
+}
+
 export function renderMediaTags(text: string): string {
-  return text
+  const rendered = text
     .replace(
       MEDIA_LINE_RE,
       (_match, lead: string, value: string, trailer: string) => `${lead}${mediaLink(value)}${trailer}`
@@ -105,6 +134,8 @@ export function renderMediaTags(text: string): string {
     .replace(MEDIA_TAG_RE, (_match, value: string) => mediaLink(value))
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
+
+  return appendDetectedMediaLinks(rendered)
 }
 
 export function assistantTextPart(text: string): ChatMessagePart {

@@ -888,9 +888,21 @@ export const en: Translations = {
       },
       MATTERMOST_ALLOW_ALL_USERS: { label: 'Allow all Mattermost users' },
       MATTERMOST_HOME_CHANNEL: { label: 'Home channel' },
-      QQ_ALLOW_ALL_USERS: { label: 'Allow all QQ users' },
-      QQBOT_HOME_CHANNEL: { label: 'QQ home channel', help: 'Default channel or group for cron delivery.' },
-      QQBOT_HOME_CHANNEL_NAME: { label: 'QQ home channel name' },
+      QQ_ALLOW_ALL_USERS: {
+        label: 'Allow all QQ users',
+        help: 'When true, skip the QQ user allowlist.',
+        placeholder: 'true or false'
+      },
+      QQBOT_HOME_CHANNEL: {
+        label: 'QQ home channel',
+        help: 'Default QQ channel or group openID for cron delivery and notifications.',
+        placeholder: 'QQ home channel openID'
+      },
+      QQBOT_HOME_CHANNEL_NAME: {
+        label: 'QQ home channel name',
+        help: 'Display name for the QQ home channel in logs and status output.',
+        placeholder: 'QQ home channel name'
+      },
       SLACK_BOT_TOKEN: {
         label: 'Slack bot token',
         help: 'Use the bot token from OAuth & Permissions after installing your Slack app.',
@@ -1137,6 +1149,7 @@ export const en: Translations = {
     indexing: 'Indexing recent session artifacts',
     tabAll: 'All',
     tabImages: 'Images',
+    tabVideos: 'Videos',
     tabFiles: 'Files',
     tabLinks: 'Links',
     noArtifactsTitle: 'No artifacts found',
@@ -1144,6 +1157,7 @@ export const en: Translations = {
     failedLoad: 'Artifacts failed to load',
     openFailed: 'Open failed',
     itemsImage: 'images',
+    itemsVideo: 'videos',
     itemsLink: 'links',
     itemsFile: 'files',
     itemsGeneric: 'items',
@@ -1158,6 +1172,7 @@ export const en: Translations = {
     colLocationDefault: 'Location',
     colSession: 'Session',
     kindImage: 'image',
+    kindVideo: 'video',
     kindFile: 'file',
     kindLink: 'link',
     chat: 'Chat',

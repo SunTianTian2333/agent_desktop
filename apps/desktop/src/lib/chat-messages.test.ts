@@ -228,6 +228,19 @@ describe('renderMediaTags', () => {
     expect(renderMediaTags('MEDIA:/tmp/demo.mp4')).toBe('[Video: demo.mp4](#media:%2Ftmp%2Fdemo.mp4)')
   })
 
+  it('appends media attachments for generated video paths mentioned in prose', () => {
+    expect(renderMediaTags('视频已保存到 `/opt/data/ping_pong_video.mp4`，大小 2.9 MB')).toBe(
+      '视频已保存到 `/opt/data/ping_pong_video.mp4`，大小 2.9 MB\n\n[Video: ping_pong_video.mp4](#media:%2Fopt%2Fdata%2Fping_pong_video.mp4)'
+    )
+  })
+
+  it('deduplicates generated media paths that already have attachment links', () => {
+    const text =
+      'saved /tmp/demo.mp4\n\n[Video: demo.mp4](#media:%2Ftmp%2Fdemo.mp4)'
+
+    expect(renderMediaTags(text)).toBe(text)
+  })
+
   it('renders streamed assistant media once the tag is complete', () => {
     const parts = appendAssistantTextPart(appendAssistantTextPart([], 'ok\nMEDIA:'), '/tmp/voice.mp3')
     const text = chatMessageText({ id: 'a', role: 'assistant', parts })

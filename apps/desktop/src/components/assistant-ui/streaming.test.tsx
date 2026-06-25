@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider, type ThreadMessage, useExternalStoreRuntime } from '@assistant-ui/react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -174,6 +174,34 @@ function assistantSeparatedReasoningMessage(): ThreadMessage {
       { type: 'reasoning', text: ' Streaming second thought.', status: { type: 'running' } }
     ],
     status: { type: 'running' },
+    createdAt,
+    metadata: {
+      unstable_state: null,
+      unstable_annotations: [],
+      unstable_data: [],
+      steps: [],
+      custom: {}
+    }
+  } as ThreadMessage
+}
+
+function assistantReasoningSplitByHiddenToolMessage(): ThreadMessage {
+  return {
+    id: 'assistant-reasoning-hidden-tool-1',
+    role: 'assistant',
+    content: [
+      { type: 'reasoning', text: ' First thought.', status: { type: 'complete' } },
+      {
+        type: 'tool-call',
+        toolCallId: 'terminal-1',
+        toolName: 'terminal',
+        args: { command: 'true' },
+        argsText: JSON.stringify({ command: 'true' }),
+        result: { exit_code: 0, output: 'ok' }
+      },
+      { type: 'reasoning', text: ' Second thought.', status: { type: 'complete' } }
+    ],
+    status: { type: 'complete', reason: 'stop' },
     createdAt,
     metadata: {
       unstable_state: null,
@@ -400,7 +428,7 @@ describe('assistant-ui streaming renderer', () => {
   it('renders assistant text incrementally before completion', async () => {
     const { container } = render(<StreamingHarness />)
 
-    expect(screen.getByRole('status', { name: 'AgentOS is loading a response' })).toBeTruthy()
+    expect(container.querySelector('[data-slot="aui_response-loading"]')).toBeTruthy()
 
     await wait(80)
 
@@ -408,7 +436,7 @@ describe('assistant-ui streaming renderer', () => {
       expect(container.textContent).toContain('first chunk')
     })
     expect(container.textContent).not.toContain('second chunk')
-    expect(screen.queryByRole('status', { name: 'AgentOS is loading a response' })).toBeNull()
+    expect(container.querySelector('[data-slot="aui_response-loading"]')).toBeNull()
 
     await wait(500)
 
@@ -438,14 +466,14 @@ describe('assistant-ui streaming renderer', () => {
   it('omits the dismiss control when no onDismissError handler is supplied', () => {
     render(<MessageHarness message={assistantErrorMessage('OpenRouter rejected the request (403).')} />)
 
-    expect(screen.queryByRole('button', { name: 'Dismiss error' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Dismiss error|关闭错误/ })).toBeNull()
   })
 
   it('invokes onDismissError with the errored message id when the dismiss control is clicked', () => {
     const onDismissError = vi.fn()
     render(<DismissibleErrorHarness onDismissError={onDismissError} />)
 
-    const dismiss = screen.getByRole('button', { name: 'Dismiss error' })
+    const dismiss = screen.getByRole('button', { name: /Dismiss error|关闭错误/ })
     fireEvent.click(dismiss)
 
     expect(onDismissError).toHaveBeenCalledTimes(1)
@@ -471,11 +499,14 @@ describe('assistant-ui streaming renderer', () => {
 
   it('renders an incomplete streaming reasoning fenced code block as a code card', async () => {
     const { container } = render(<RunningReasoningHarness />)
-    const ui = within(container)
-    const thinkingToggle = ui.getByRole('button', { name: /thinking/i })
+    const thinkingToggle = container.querySelector('[data-slot="aui_thinking-disclosure"] button')
 
-    if (thinkingToggle.getAttribute('aria-expanded') !== 'true') {
-      fireEvent.click(thinkingToggle)
+    expect(thinkingToggle).toBeTruthy()
+
+    const toggle = thinkingToggle!
+
+    if (toggle.getAttribute('aria-expanded') !== 'true') {
+      fireEvent.click(toggle)
     }
 
     await waitFor(() => {
@@ -490,9 +521,10 @@ describe('assistant-ui streaming renderer', () => {
 
   it('renders reasoning text without a leading token space', () => {
     const { container } = render(<ReasoningHarness />)
-    const ui = within(container)
+    const thinkingToggle = container.querySelector('[data-slot="aui_thinking-disclosure"] button')
 
-    fireEvent.click(ui.getByRole('button', { name: /thinking/i }))
+    expect(thinkingToggle).toBeTruthy()
+    fireEvent.click(thinkingToggle!)
 
     expect(container.querySelector('[data-slot="aui_reasoning-text"]')?.textContent).toBe(
       'The user is asking what this file is.'
@@ -511,6 +543,21 @@ describe('assistant-ui streaming renderer', () => {
     expect(reasoningParts.length).toBe(2)
     expect(reasoningParts[0]?.textContent).toBe('First thought.')
     expect(reasoningParts[1]?.textContent).toBe('Second thought.')
+  })
+
+  it('groups reasoning across hidden internal tool rows under one thinking disclosure', () => {
+    const { container } = render(<RunningMessageHarness message={assistantReasoningSplitByHiddenToolMessage()} />)
+
+    const disclosures = container.querySelectorAll('[data-slot="aui_thinking-disclosure"]')
+    expect(disclosures.length).toBe(1)
+
+    fireEvent.click(disclosures[0].querySelector('button')!)
+
+    const reasoningParts = container.querySelectorAll('[data-slot="aui_reasoning-text"]')
+    expect(reasoningParts.length).toBe(2)
+    expect(reasoningParts[0]?.textContent).toBe('First thought.')
+    expect(reasoningParts[1]?.textContent).toBe('Second thought.')
+    expect(container.querySelector('[data-slot="tool-block"]')).toBeNull()
   })
 
   it('does not reopen an earlier completed thinking group when a later group is running', () => {

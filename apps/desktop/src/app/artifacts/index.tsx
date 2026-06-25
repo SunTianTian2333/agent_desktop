@@ -22,8 +22,12 @@ import { getSessionMessages, listAllProfileSessions } from '@/hermes'
 import { type Translations, useI18n } from '@/i18n'
 import { sessionTitle } from '@/lib/chat-runtime'
 import { ExternalLink, ExternalLinkIcon, hostPathLabel, urlSlugTitleLabel, useLinkTitle } from '@/lib/external-link'
-import { FileImage, FileText, FolderOpen, Link2 } from '@/lib/icons'
-import { mediaExternalUrl } from '@/lib/media'
+import { FileImage, FileText, FolderOpen, Link2, MonitorPlay } from '@/lib/icons'
+import {
+  mediaExternalUrl,
+  mediaKind,
+  resolveMediaSrc
+} from '@/lib/media'
 import { cn } from '@/lib/utils'
 import { notifyError } from '@/store/notifications'
 import type { SessionInfo, SessionMessage } from '@/types/hermes'
@@ -35,9 +39,10 @@ import { PageSearchShell } from '../page-search-shell'
 import { sessionRoute } from '../routes'
 import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
-type ArtifactKind = 'image' | 'file' | 'link'
+type ArtifactKind = 'image' | 'video' | 'file' | 'link'
 type ArtifactFilter = ArtifactKind
-const ARTIFACT_FILTERS: readonly ArtifactFilter[] = ['image', 'file', 'link']
+const ARTIFACT_FILTERS: readonly ArtifactFilter[] = ['image', 'video', 'file', 'link']
+type ArtifactHint = 'image' | 'video' | 'file' | null
 
 interface ArtifactRecord {
   id: string
@@ -55,8 +60,9 @@ const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)\s]+)\)/g
 const URL_RE = /https?:\/\/[^\s<>"')]+/g
 const PATH_RE = /(^|[\s("'`])((?:\/|~\/|\.\.?\/)[^\s"'`<>]+(?:\.[a-z0-9]{1,8})?)/gi
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp)(?:\?.*)?$/i
-const FILE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|pdf|txt|json|md|csv|zip|tar|gz|mp3|wav|mp4|mov)(?:\?.*)?$/i
-const KEY_HINT_RE = /(path|file|url|image|artifact|output|download|result|target)/i
+const VIDEO_EXT_RE = /\.(?:avi|mkv|mov|mp4|webm)(?:\?.*)?$/i
+const FILE_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|bmp|pdf|txt|json|md|csv|zip|tar|gz|mp3|wav|mp4|mov|mkv|webm|avi)(?:\?.*)?$/i
+const KEY_HINT_RE = /(path|file|url|image|video|media|artifact|output|download|result|target)/i
 
 const ARTIFACT_TIME_FMT = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
@@ -87,6 +93,7 @@ function looksLikePathOrUrl(value: string): boolean {
     value.startsWith('https://') ||
     value.startsWith('file://') ||
     value.startsWith('data:image/') ||
+    value.startsWith('data:video/') ||
     value.startsWith('/') ||
     value.startsWith('./') ||
     value.startsWith('../') ||
@@ -95,19 +102,41 @@ function looksLikePathOrUrl(value: string): boolean {
 }
 
 function looksLikeArtifact(value: string): boolean {
-  if (/^(?:https?:\/\/|data:image\/)/.test(value)) {
+  if (/^(?:https?:\/\/|data:(?:image|video)\/)/.test(value)) {
     return true
   }
 
-  if (looksLikePathOrUrl(value) && (IMAGE_EXT_RE.test(value) || FILE_EXT_RE.test(value))) {
+  if (looksLikePathOrUrl(value) && (IMAGE_EXT_RE.test(value) || VIDEO_EXT_RE.test(value) || FILE_EXT_RE.test(value))) {
     return true
   }
 
   return value.startsWith('/') && value.includes('.')
 }
 
-function artifactKind(value: string): ArtifactKind {
-  if (value.startsWith('data:image/') || IMAGE_EXT_RE.test(value)) {
+function artifactHintFromKeyPath(keyPath: string): ArtifactHint {
+  if (/(^|[._-])video(?:$|[._-])|video_url|video_path/i.test(keyPath)) {
+    return 'video'
+  }
+
+  if (/(^|[._-])image(?:$|[._-])|image_url|image_path/i.test(keyPath)) {
+    return 'image'
+  }
+
+  if (/(^|[._-])file(?:$|[._-])|file_path/i.test(keyPath)) {
+    return 'file'
+  }
+
+  return null
+}
+
+function artifactKind(value: string, hint: ArtifactHint = null): ArtifactKind {
+  const kind = mediaKind(value)
+
+  if (hint === 'video' || value.startsWith('data:video/') || kind === 'video' || VIDEO_EXT_RE.test(value)) {
+    return 'video'
+  }
+
+  if (hint === 'image' || value.startsWith('data:image/') || kind === 'image' || IMAGE_EXT_RE.test(value)) {
     return 'image'
   }
 
@@ -122,6 +151,37 @@ function artifactKind(value: string): ArtifactKind {
   }
 
   return 'link'
+}
+
+function isExpiringRemoteMediaUrl(value: string, kind: ArtifactKind): boolean {
+  if (kind !== 'image' && kind !== 'video') {
+    return false
+  }
+
+  if (!/^https?:/i.test(value)) {
+    return false
+  }
+
+  try {
+    const url = new URL(value)
+    const params = new Set(Array.from(url.searchParams.keys(), key => key.toLowerCase()))
+
+    return (
+      params.has('x-amz-expires') ||
+      params.has('x-amz-signature') ||
+      params.has('x-amz-security-token') ||
+      params.has('x-oss-expires') ||
+      params.has('x-oss-signature') ||
+      params.has('x-tos-expires') ||
+      params.has('x-tos-signature') ||
+      params.has('x-tos-security-token') ||
+      (params.has('expires') && (params.has('signature') || params.has('token'))) ||
+      (/\/temporary\//i.test(url.pathname) &&
+        (params.has('expires') || params.has('x-amz-date') || params.has('x-tos-date')))
+    )
+  } catch {
+    return false
+  }
 }
 
 function artifactHref(value: string): string {
@@ -147,6 +207,17 @@ function artifactLabel(value: string): string {
 
     return parts.pop() || value
   }
+}
+
+async function artifactPreviewSrc(artifact: ArtifactRecord): Promise<string> {
+  const kind = artifact.kind
+  const value = artifact.value
+
+  if (kind !== 'image' && kind !== 'video') {
+    return artifact.href
+  }
+
+  return resolveMediaSrc(value)
 }
 
 function messageText(message: SessionMessage): string {
@@ -191,9 +262,9 @@ function collectStringValues(
   }
 }
 
-function collectArtifactsFromText(text: string, pushValue: (value: string) => void): void {
+function collectArtifactsFromText(text: string, pushValue: (value: string, hint?: ArtifactHint) => void): void {
   for (const match of text.matchAll(MARKDOWN_IMAGE_RE)) {
-    pushValue(match[2] || '')
+    pushValue(match[2] || '', 'image')
   }
 
   for (const match of text.matchAll(MARKDOWN_LINK_RE)) {
@@ -223,7 +294,10 @@ function collectArtifactsFromText(text: string, pushValue: (value: string) => vo
   }
 }
 
-function collectArtifactsFromMessage(message: SessionMessage, pushValue: (value: string) => void): void {
+function collectArtifactsFromMessage(
+  message: SessionMessage,
+  pushValue: (value: string, hint?: ArtifactHint) => void
+): void {
   const text = messageText(message)
 
   if (text) {
@@ -244,7 +318,7 @@ function collectArtifactsFromMessage(message: SessionMessage, pushValue: (value:
         }
 
         if (KEY_HINT_RE.test(keyPath) && (looksLikePathOrUrl(normalized) || FILE_EXT_RE.test(normalized))) {
-          pushValue(normalized)
+          pushValue(normalized, artifactHintFromKeyPath(keyPath))
         }
       })
     }
@@ -261,7 +335,7 @@ function collectArtifactsFromMessage(message: SessionMessage, pushValue: (value:
       }
 
       if ((KEY_HINT_RE.test(keyPath) || looksLikePathOrUrl(normalized)) && looksLikeArtifact(normalized)) {
-        pushValue(normalized)
+        pushValue(normalized, artifactHintFromKeyPath(keyPath))
       }
     })
   }
@@ -276,7 +350,7 @@ export function collectArtifactsForSession(session: SessionInfo, messages: Sessi
       continue
     }
 
-    collectArtifactsFromMessage(message, candidate => {
+    collectArtifactsFromMessage(message, (candidate, hint = null) => {
       const value = normalizeValue(candidate)
 
       if (!value || !looksLikeArtifact(value)) {
@@ -284,14 +358,24 @@ export function collectArtifactsForSession(session: SessionInfo, messages: Sessi
       }
 
       const key = `${session.id}:${value}`
+      const kind = artifactKind(value, hint)
+      const existing = found.get(key)
 
-      if (found.has(key)) {
+      if (isExpiringRemoteMediaUrl(value, kind)) {
+        return
+      }
+
+      if (existing) {
+        if (existing.kind === 'link' && kind !== 'link') {
+          found.set(key, { ...existing, kind })
+        }
+
         return
       }
 
       found.set(key, {
         id: key,
-        kind: artifactKind(value),
+        kind,
         value,
         href: artifactHref(value),
         label: artifactLabel(value),
@@ -363,7 +447,8 @@ export function artifactTabCounts(artifacts: readonly ArtifactRecord[]) {
   return {
     file: artifacts.filter(artifact => artifact.kind === 'file').length,
     image: artifacts.filter(artifact => artifact.kind === 'image').length,
-    link: artifacts.filter(artifact => artifact.kind === 'link').length
+    link: artifacts.filter(artifact => artifact.kind === 'link').length,
+    video: artifacts.filter(artifact => artifact.kind === 'video').length
   }
 }
 
@@ -381,8 +466,9 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
 
   const [kindFilter, setKindFilter] = useRouteEnumParam('tab', ARTIFACT_FILTERS, 'image')
 
-  const [failedImageIds, setFailedImageIds] = useState<Set<string>>(() => new Set())
+  const [failedMediaIds, setFailedMediaIds] = useState<Set<string>>(() => new Set())
   const [imagePage, setImagePage] = useState(1)
+  const [videoPage, setVideoPage] = useState(1)
   const [filePage, setFilePage] = useState(1)
   const [linkPage, setLinkPage] = useState(1)
 
@@ -420,6 +506,7 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
 
   useEffect(() => {
     setImagePage(1)
+    setVideoPage(1)
     setFilePage(1)
     setLinkPage(1)
   }, [artifacts, kindFilter, query])
@@ -453,6 +540,11 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     [visibleArtifacts]
   )
 
+  const visibleVideoArtifacts = useMemo(
+    () => visibleArtifacts.filter(artifact => artifact.kind === 'video'),
+    [visibleArtifacts]
+  )
+
   const visibleFileArtifacts = useMemo(
     () => visibleArtifacts.filter(artifact => artifact.kind === 'file'),
     [visibleArtifacts]
@@ -464,15 +556,22 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
   )
 
   const imagePageCount = Math.max(1, Math.ceil(visibleImageArtifacts.length / 24))
+  const videoPageCount = Math.max(1, Math.ceil(visibleVideoArtifacts.length / 24))
   const filePageCount = Math.max(1, Math.ceil(visibleFileArtifacts.length / 100))
   const linkPageCount = Math.max(1, Math.ceil(visibleLinkArtifacts.length / 100))
   const currentImagePage = Math.min(imagePage, imagePageCount)
+  const currentVideoPage = Math.min(videoPage, videoPageCount)
   const currentFilePage = Math.min(filePage, filePageCount)
   const currentLinkPage = Math.min(linkPage, linkPageCount)
 
   const pagedImageArtifacts = useMemo(
     () => visibleImageArtifacts.slice((currentImagePage - 1) * 24, currentImagePage * 24),
     [currentImagePage, visibleImageArtifacts]
+  )
+
+  const pagedVideoArtifacts = useMemo(
+    () => visibleVideoArtifacts.slice((currentVideoPage - 1) * 24, currentVideoPage * 24),
+    [currentVideoPage, visibleVideoArtifacts]
   )
 
   const pagedFileArtifacts = useMemo(
@@ -489,7 +588,7 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     return artifactTabCounts(artifacts || [])
   }, [artifacts])
 
-  const totalVisibleCount = counts.image + counts.file + counts.link
+  const totalVisibleCount = counts.image + counts.video + counts.file + counts.link
 
   const openArtifact = useCallback(
     async (href: string) => {
@@ -506,8 +605,8 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
     [a]
   )
 
-  const markImageFailed = useCallback((id: string) => {
-    setFailedImageIds(current => {
+  const markMediaFailed = useCallback((id: string) => {
+    setFailedMediaIds(current => {
       if (current.has(id)) {
         return current
       }
@@ -546,6 +645,9 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
         <>
           <TextTab active={kindFilter === 'image'} onClick={() => setKindFilter('image')}>
             {a.tabImages} <TextTabMeta>({counts.image})</TextTabMeta>
+          </TextTab>
+          <TextTab active={kindFilter === 'video'} onClick={() => setKindFilter('video')}>
+            {a.tabVideos} <TextTabMeta>({counts.video})</TextTabMeta>
           </TextTab>
           <TextTab active={kindFilter === 'file'} onClick={() => setKindFilter('file')}>
             {a.tabFiles} <TextTabMeta>({counts.file})</TextTabMeta>
@@ -588,11 +690,45 @@ export function ArtifactsView({ setStatusbarItemGroup: _setStatusbarItemGroup, .
                 </div>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] items-start gap-2 pt-1.5">
                   {pagedImageArtifacts.map(artifact => (
-                    <ArtifactImageCard
+                    <ArtifactMediaCard
                       artifact={artifact}
-                      failedImage={failedImageIds.has(artifact.id)}
+                      failedMedia={failedMediaIds.has(artifact.id)}
                       key={artifact.id}
-                      onImageError={markImageFailed}
+                      onMediaError={markMediaFailed}
+                      onOpen={openArtifact}
+                      onOpenChat={sessionId => navigate(sessionRoute(sessionId))}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {visibleVideoArtifacts.length > 0 && (
+              <section className="flex flex-col">
+                <div
+                  className={cn(
+                    'sticky top-0 z-10 flex h-7 items-center gap-3 overflow-x-auto bg-background',
+                    PAGE_INSET_NEG_X,
+                    PAGE_INSET_X
+                  )}
+                >
+                  <ArtifactsPagination
+                    className="ml-auto justify-end px-0"
+                    itemLabel={a.itemsVideo}
+                    onPageChange={setVideoPage}
+                    page={currentVideoPage}
+                    pageSize={24}
+                    total={visibleVideoArtifacts.length}
+                  />
+                </div>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] items-start gap-2 pt-1.5">
+                  {pagedVideoArtifacts.map(artifact => (
+                    <ArtifactMediaCard
+                      artifact={artifact}
+                      failedMedia={failedMediaIds.has(artifact.id)}
+                      key={artifact.id}
+                      onMediaError={markMediaFailed}
+                      onOpen={openArtifact}
                       onOpenChat={sessionId => navigate(sessionRoute(sessionId))}
                     />
                   ))}
@@ -707,44 +843,112 @@ function ArtifactsPagination({ className, itemLabel, onPageChange, page, pageSiz
   )
 }
 
-interface ArtifactImageCardProps {
+interface ArtifactMediaCardProps {
   artifact: ArtifactRecord
-  failedImage: boolean
-  onImageError: (id: string) => void
+  failedMedia: boolean
+  onMediaError: (id: string) => void
+  onOpen: (href: string) => void | Promise<void>
   onOpenChat: (sessionId: string) => void
 }
 
-function ArtifactImageCard({ artifact, failedImage, onImageError, onOpenChat }: ArtifactImageCardProps) {
+function ArtifactMediaCard({ artifact, failedMedia, onMediaError, onOpen, onOpenChat }: ArtifactMediaCardProps) {
   const { t } = useI18n()
   const a = t.artifacts
-  const kindLabel = artifact.kind === 'image' ? a.kindImage : artifact.kind === 'file' ? a.kindFile : a.kindLink
+  const [previewSrc, setPreviewSrc] = useState('')
+
+  const kindLabel =
+    artifact.kind === 'image'
+      ? a.kindImage
+      : artifact.kind === 'video'
+        ? a.kindVideo
+        : artifact.kind === 'file'
+          ? a.kindFile
+          : a.kindLink
+
+  useEffect(() => {
+    let cancelled = false
+    let objectUrl = ''
+
+    setPreviewSrc('')
+
+    if (failedMedia) {
+      return
+    }
+
+    void artifactPreviewSrc(artifact)
+      .then(src => {
+        if (src.startsWith('blob:')) {
+          objectUrl = src
+        }
+
+        if (!cancelled) {
+          setPreviewSrc(src)
+        } else if (objectUrl) {
+          URL.revokeObjectURL(objectUrl)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          onMediaError(artifact.id)
+        }
+      })
+
+    return () => {
+      cancelled = true
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [artifact, failedMedia, onMediaError])
 
   return (
     <article className="group/artifact overflow-hidden rounded-lg border border-(--ui-stroke-tertiary) bg-(--ui-chat-bubble-background)">
       <div
         className={cn(
           'relative flex h-40 w-full items-center justify-center overflow-hidden border-b border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-1.5',
-          failedImage && 'cursor-default'
+          failedMedia && 'cursor-default'
         )}
       >
-        {!failedImage && (
+        {!failedMedia && artifact.kind === 'image' && previewSrc && (
           <ZoomableImage
             alt={artifact.label}
             className="max-h-40 max-w-full cursor-zoom-in rounded-md object-contain"
             containerClassName="max-h-full"
             decoding="async"
             loading="lazy"
-            onError={() => onImageError(artifact.id)}
+            onError={() => onMediaError(artifact.id)}
             slot="artifact-media"
-            src={artifact.href}
+            src={previewSrc}
           />
+        )}
+        {!failedMedia && artifact.kind === 'video' && previewSrc && (
+          <video
+            className="h-full w-full rounded-md bg-black object-contain"
+            controls
+            onError={() => onMediaError(artifact.id)}
+            playsInline
+            preload="auto"
+            src={previewSrc}
+          />
+        )}
+        {artifact.kind === 'video' && (failedMedia || !previewSrc) && (
+          <button
+            aria-label={artifact.label}
+            className="grid size-12 place-items-center rounded-full border border-(--ui-stroke-tertiary) bg-(--ui-bg-tertiary) text-(--ui-text-secondary) transition-colors hover:text-foreground"
+            onClick={() => void onOpen(artifact.href)}
+            title={artifact.label}
+            type="button"
+          >
+            <MonitorPlay className="size-5" />
+          </button>
         )}
       </div>
 
       <div className="space-y-1.5 p-2">
         <div className="min-w-0">
           <div className="mb-0.5 flex items-center gap-1 text-[0.625rem] uppercase tracking-[0.08em] text-(--ui-text-tertiary)">
-            <FileImage className="size-3" />
+            {artifact.kind === 'video' ? <MonitorPlay className="size-3" /> : <FileImage className="size-3" />}
             {kindLabel}
           </div>
           <div className="truncate text-[length:var(--conversation-caption-font-size)] font-medium">

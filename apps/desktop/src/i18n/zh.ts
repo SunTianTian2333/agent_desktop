@@ -1158,14 +1158,26 @@ export const zh: Translations = {
         help: '允许与机器人交互的 QQ 群 ID，多个用英文逗号分隔。',
         placeholder: '允许的 QQ 群'
       },
-      QQ_ALLOW_ALL_USERS: { label: '允许所有 QQ 用户', help: '为 true 时，不使用 QQ 用户允许列表。' },
+      QQ_ALLOW_ALL_USERS: {
+        label: '允许所有 QQ 用户',
+        help: '为 true 时，不使用 QQ 用户允许列表。',
+        placeholder: 'true 或 false'
+      },
       QQ_SANDBOX: {
         label: 'QQ 沙箱模式',
         help: '启用 QQ 沙箱模式用于开发测试（true/false）。',
-        placeholder: 'QQ 沙箱模式'
+        placeholder: 'true 或 false'
       },
-      QQBOT_HOME_CHANNEL: { label: 'QQ 主页频道', help: 'cron 投递的默认频道或群组。' },
-      QQBOT_HOME_CHANNEL_NAME: { label: 'QQ 主页频道名称' },
+      QQBOT_HOME_CHANNEL: {
+        label: 'QQ 主页频道',
+        help: 'cron 投递和通知的默认 QQ 频道或群组 openID。',
+        placeholder: 'QQ 主页频道 openID'
+      },
+      QQBOT_HOME_CHANNEL_NAME: {
+        label: 'QQ 主页频道名称',
+        help: '日志和状态输出中显示的 QQ 主页频道名称。',
+        placeholder: 'QQ 主页频道名称'
+      },
       WECOM_BOT_ID: {
         label: '企业微信机器人 ID',
         help: '企业微信群机器人 ID。',
@@ -1456,7 +1468,7 @@ export const zh: Translations = {
     nameLabel: '名称',
     namePlaceholder: '晨间简报',
     promptLabel: '提示词',
-    promptPlaceholder: '总结我未读的 Slack 话题，并把前 5 条邮件发给我…',
+    promptPlaceholder: '总结晨间简报，并把前 10 条邮件发给我…',
     frequencyLabel: '频率',
     deliverLabel: '投递至',
     repeatLabel: '重复方式',
@@ -1481,6 +1493,7 @@ export const zh: Translations = {
     indexing: '正在索引最近会话的产物',
     tabAll: '全部',
     tabImages: '图片',
+    tabVideos: '视频',
     tabFiles: '文件',
     tabLinks: '链接',
     noArtifactsTitle: '未找到产物',
@@ -1488,6 +1501,7 @@ export const zh: Translations = {
     failedLoad: '产物加载失败',
     openFailed: '打开失败',
     itemsImage: '张图片',
+    itemsVideo: '个视频',
     itemsLink: '个链接',
     itemsFile: '个文件',
     itemsGeneric: '项',
@@ -1502,6 +1516,7 @@ export const zh: Translations = {
     colLocationDefault: '位置',
     colSession: '会话',
     kindImage: '图片',
+    kindVideo: '视频',
     kindFile: '文件',
     kindLink: '链接',
     chat: '对话',

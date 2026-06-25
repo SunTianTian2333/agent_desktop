@@ -5,6 +5,7 @@ import {
   ComposerPrimitive,
   ErrorPrimitive,
   MessagePrimitive,
+  TextMessagePartProvider,
   type ToolCallMessagePartProps,
   useAui,
   useAuiState,
@@ -64,7 +65,8 @@ import { ClarifyTool } from '@/components/assistant-ui/clarify-tool'
 import { DirectiveContent, hermesDirectiveFormatter } from '@/components/assistant-ui/directive-text'
 import { MarkdownText, MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
 import { ThreadMessageList } from '@/components/assistant-ui/thread-list'
-import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool-fallback'
+import { ToolFallback } from '@/components/assistant-ui/tool-fallback'
+import { buildToolView, type ToolPart } from '@/components/assistant-ui/tool-fallback-model'
 import { TooltipIconButton } from '@/components/assistant-ui/tooltip-icon-button'
 import { UserMessageText } from '@/components/assistant-ui/user-message-text'
 import { useElapsedSeconds } from '@/components/chat/activity-timer'
@@ -301,7 +303,7 @@ const AssistantMessage: FC<{
         data-slot="aui_assistant-message-content"
       >
         {/* Todos render in the composer status stack now, not inline. */}
-        <MessagePrimitive.Parts components={MESSAGE_PARTS_COMPONENTS} />
+        <AssistantMessageParts />
         {isRunning && <StreamStallIndicator />}
         {previewTargets.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
@@ -612,20 +614,158 @@ const ReasoningTextPart: FC<{ text: string; status?: { type: string } }> = ({ te
   )
 }
 
-// Module-level constant so the `components` prop on `MessagePrimitive.Parts`
-// has a stable identity across renders. Without this every AssistantMessage
-// render would create a fresh `components` object, invalidating the memo on
-// `MessagePrimitivePartByIndex` and forcing every tool/reasoning child to
-// re-render on every streaming delta. Memo invalidation alone doesn't
-// remount, but combined with the previous ToolFallback group-swap it was a
-// big chunk of the per-delta work.
-const MESSAGE_PARTS_COMPONENTS = {
-  Reasoning: ReasoningTextPart,
-  ReasoningGroup: ReasoningAccordionGroup,
-  Text: MarkdownText,
-  ToolGroup: ToolGroupSlot,
-  tools: { Fallback: ChainToolFallback }
-} as const
+type AssistantPartGroupKey = 'group-thought'
+
+type GroupedAssistantPart =
+  | { indices: readonly number[]; status?: { type: string }; type: AssistantPartGroupKey }
+  | {
+      addResult?: ToolCallMessagePartProps['addResult']
+      args?: unknown
+      argsText?: string
+      dataRendererUI?: ReactNode
+      isError?: boolean
+      result?: unknown
+      resume?: ToolCallMessagePartProps['resume']
+      status?: { type: string }
+      text?: string
+      toolCallId?: string
+      toolName?: string
+      type: string
+    }
+
+const COMPLETE_TOOL_STATUS: ToolCallMessagePartProps['status'] = { type: 'complete' }
+
+function isThoughtGroup(part: GroupedAssistantPart): part is Extract<GroupedAssistantPart, { type: AssistantPartGroupKey }> {
+  return part.type === 'group-thought'
+}
+
+function toolPartForView(part: GroupedAssistantPart): ToolPart | null {
+  if (part.type !== 'tool-call' || !part.toolName) {
+    return null
+  }
+
+  return {
+    args: part.args,
+    isError: part.isError,
+    result: part.result,
+    toolCallId: part.toolCallId,
+    toolName: part.toolName,
+    type: 'tool-call'
+  }
+}
+
+function isTransparentThoughtTool(part: GroupedAssistantPart): boolean {
+  if (part.type !== 'tool-call') {
+    return false
+  }
+
+  if (part.toolName === 'todo') {
+    return true
+  }
+
+  const viewPart = toolPartForView(part)
+
+  return viewPart ? Boolean(buildToolView(viewPart, '').hidden) : false
+}
+
+function isThoughtClusterPart(part: GroupedAssistantPart): boolean {
+  if (part.type === 'reasoning') {
+    return true
+  }
+
+  if (part.type === 'text') {
+    return typeof part.text === 'string' && part.text.trim().length === 0
+  }
+
+  return isTransparentThoughtTool(part)
+}
+
+const assistantPartGroupBy = (part: GroupedAssistantPart) =>
+  isThoughtClusterPart(part) ? (['group-thought'] as const) : null
+
+const ThoughtClusterGroup: FC<{ children?: ReactNode; indices: readonly number[] }> = ({ children, indices }) => {
+  const messageId = useAuiState(s => s.message.id)
+  const messageRunning = useAuiState(s => s.message.status?.type === 'running')
+
+  const pending = useAuiState(
+    s =>
+      s.thread.isRunning &&
+      s.message.status?.type === 'running' &&
+      indices.some(index => {
+        const part = s.message.parts[index]
+
+        return part?.type === 'reasoning' && part.status?.type !== 'complete'
+      })
+  )
+
+  const hasContent = useAuiState(s =>
+    indices.some(index => {
+      const part = s.message.parts[index]
+
+      return part?.type === 'reasoning' && typeof part.text === 'string' && part.text.trim().length > 0
+    })
+  )
+
+  if (!hasContent) {
+    return null
+  }
+
+  return (
+    <ThinkingDisclosure messageRunning={messageRunning} pending={pending} timerKey={`reasoning:${messageId}`}>
+      {children}
+    </ThinkingDisclosure>
+  )
+}
+
+function renderGroupedAssistantPart(part: GroupedAssistantPart, children: ReactNode): ReactNode {
+  if (isThoughtGroup(part)) {
+    return <ThoughtClusterGroup indices={part.indices}>{children}</ThoughtClusterGroup>
+  }
+
+  switch (part.type) {
+    case 'text':
+      return part.text?.trim().length ? (
+        <TextMessagePartProvider isRunning={part.status?.type === 'running'} text={part.text}>
+          <MarkdownText />
+        </TextMessagePartProvider>
+      ) : null
+
+    case 'reasoning':
+      return <ReasoningTextPart status={part.status} text={part.text || ''} />
+
+    case 'tool-call':
+      if (isTransparentThoughtTool(part)) {
+        return null
+      }
+
+      return (
+        <ChainToolFallback
+          addResult={part.addResult!}
+          args={part.args as ToolCallMessagePartProps['args']}
+          argsText={part.argsText || ''}
+          isError={part.isError}
+          result={part.result}
+          resume={part.resume!}
+          status={(part.status as ToolCallMessagePartProps['status'] | undefined) ?? COMPLETE_TOOL_STATUS}
+          toolCallId={part.toolCallId || ''}
+          toolName={part.toolName || 'tool'}
+          type="tool-call"
+        />
+      )
+
+    case 'data':
+      return part.dataRendererUI ?? null
+
+    default:
+      return null
+  }
+}
+
+const AssistantMessageParts = () => (
+  <MessagePrimitive.GroupedParts groupBy={assistantPartGroupBy}>
+    {({ part, children }) => renderGroupedAssistantPart(part as GroupedAssistantPart, children)}
+  </MessagePrimitive.GroupedParts>
+)
 
 const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 

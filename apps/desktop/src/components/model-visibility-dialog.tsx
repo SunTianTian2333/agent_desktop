@@ -2,7 +2,6 @@ import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 
-import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { Switch } from '@/components/ui/switch'
@@ -23,18 +22,11 @@ import type { ModelOptionProvider, ModelOptionsResponse } from '@/types/hermes'
 interface ModelVisibilityDialogProps {
   gw?: HermesGateway
   onOpenChange: (open: boolean) => void
-  onOpenProviders: () => void
   open: boolean
   sessionId?: string | null
 }
 
-export function ModelVisibilityDialog({
-  gw,
-  onOpenChange,
-  onOpenProviders,
-  open,
-  sessionId
-}: ModelVisibilityDialogProps) {
+export function ModelVisibilityDialog({ gw, onOpenChange, open, sessionId }: ModelVisibilityDialogProps) {
   const { t } = useI18n()
   const copy = t.modelVisibility
   const [search, setSearch] = useState('')
@@ -125,21 +117,6 @@ export function ModelVisibilityDialog({
               )
             })
           )}
-        </div>
-
-        <div className="px-3 py-2">
-          <Button
-            className="-ml-2 text-(--ui-text-tertiary)"
-            onClick={() => {
-              onOpenChange(false)
-              onOpenProviders()
-            }}
-            size="xs"
-            type="button"
-            variant="text"
-          >
-            {copy.addProvider}
-          </Button>
         </div>
       </DialogContent>
     </Dialog>

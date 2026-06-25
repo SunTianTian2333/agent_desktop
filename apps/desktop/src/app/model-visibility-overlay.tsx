@@ -7,10 +7,9 @@ import { $activeSessionId, $gatewayState } from '@/store/session'
 
 interface ModelVisibilityOverlayProps {
   gateway?: HermesGateway
-  onOpenProviders: () => void
 }
 
-export function ModelVisibilityOverlay({ gateway, onOpenProviders }: ModelVisibilityOverlayProps) {
+export function ModelVisibilityOverlay({ gateway }: ModelVisibilityOverlayProps) {
   const activeSessionId = useStore($activeSessionId)
   const gatewayOpen = useStore($gatewayState) === 'open'
   const open = useStore($modelVisibilityOpen)
@@ -23,7 +22,6 @@ export function ModelVisibilityOverlay({ gateway, onOpenProviders }: ModelVisibi
     <ModelVisibilityDialog
       gw={gateway}
       onOpenChange={setModelVisibilityOpen}
-      onOpenProviders={onOpenProviders}
       open={open}
       sessionId={activeSessionId}
     />

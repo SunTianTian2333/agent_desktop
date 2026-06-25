@@ -319,7 +319,7 @@ const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 const DESKTOP_AUTH_CONFIG_PATH = path.join(app.getPath('userData'), 'auth.json')
-const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'
+const DEFAULT_BFF_BASE_URL = 'http://192.168.1.100:5001'
 const LOCKED_REMOTE_GATEWAY = null
 const DESKTOP_UPDATE_CONFIG_PATH = path.join(app.getPath('userData'), 'updates.json')
 // active-profile.json records which Hermes profile the desktop launches its
@@ -671,9 +671,36 @@ protocol.registerSchemesAsPrivileged([
 
 function registerMediaProtocol() {
   protocol.handle(MEDIA_PROTOCOL, async request => {
+    let url
+    try {
+      url = new URL(request.url)
+    } catch {
+      return new Response('Media not found', { status: 404 })
+    }
+
+    if (url.hostname === 'remote') {
+      const filePath = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const profile = url.searchParams.get('profile') || null
+
+      if (!STREAMABLE_MEDIA_EXTS.has(path.extname(filePath).toLowerCase())) {
+        return new Response('Unsupported media type', { status: 415 })
+      }
+
+      try {
+        const response = await fetchRemoteManagedFile(filePath, {
+          headers: request.headers,
+          profile
+        })
+
+        return responseWithMediaContentType(response, filePath)
+      } catch (error) {
+        rememberLog(`[media-cache] remote stream failed: ${error.message}`)
+        return new Response('Remote media not found', { status: 404 })
+      }
+    }
+
     let resolvedPath
     try {
-      const url = new URL(request.url)
       const filePath = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
       ;({ resolvedPath } = await resolveReadableFileForIpc(filePath, { purpose: 'Media stream' }))
     } catch {
@@ -692,6 +719,96 @@ function registerMediaProtocol() {
       headers: request.headers
     })
   })
+}
+
+function responseWithMediaContentType(response, filePath) {
+  const headers = new Headers(response.headers)
+  const expectedMime = mimeTypeForPath(filePath)
+  const currentMime = headers.get('content-type') || ''
+
+  if (!currentMime || currentMime.toLowerCase().startsWith('application/octet-stream')) {
+    headers.set('content-type', expectedMime)
+  }
+
+  return new Response(response.body, {
+    headers,
+    status: response.status,
+    statusText: response.statusText
+  })
+}
+
+function parseSingleByteRange(value, size) {
+  if (!value) return null
+
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim())
+  if (!match || size < 0) {
+    return { invalid: true }
+  }
+
+  const [, startText, endText] = match
+  if (!startText && !endText) {
+    return { invalid: true }
+  }
+
+  if (!startText) {
+    const suffixLength = Number.parseInt(endText, 10)
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+      return { invalid: true }
+    }
+
+    const start = Math.max(size - suffixLength, 0)
+    return { end: Math.max(size - 1, 0), start }
+  }
+
+  const start = Number.parseInt(startText, 10)
+  const requestedEnd = endText ? Number.parseInt(endText, 10) : size - 1
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(requestedEnd) ||
+    start < 0 ||
+    requestedEnd < start ||
+    start >= size
+  ) {
+    return { invalid: true }
+  }
+
+  return { end: Math.min(requestedEnd, size - 1), start }
+}
+
+async function responseWithRemoteMediaRange(response, filePath, rangeHeader) {
+  if (!response.ok) {
+    return responseWithMediaContentType(response, filePath)
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.length > REMOTE_MEDIA_CACHE_MAX_BYTES) {
+    return new Response('Remote media too large', { status: 413 })
+  }
+
+  const mimeType = mimeTypeForPath(filePath)
+  const range = parseSingleByteRange(rangeHeader, buffer.length)
+  const headers = new Headers({
+    'accept-ranges': 'bytes',
+    'cache-control': 'no-store',
+    'content-type': mimeType
+  })
+
+  if (range?.invalid) {
+    headers.set('content-range', `bytes */${buffer.length}`)
+    return new Response(null, { headers, status: 416 })
+  }
+
+  if (range) {
+    const chunk = buffer.subarray(range.start, range.end + 1)
+    headers.set('content-length', String(chunk.length))
+    headers.set('content-range', `bytes ${range.start}-${range.end}/${buffer.length}`)
+
+    return new Response(chunk, { headers, status: 206 })
+  }
+
+  headers.set('content-length', String(buffer.length))
+
+  return new Response(buffer, { headers, status: 200 })
 }
 
 let mainWindow = null
@@ -2996,6 +3113,16 @@ function extensionForMimeType(mimeType) {
   if (type === 'image/webp') return '.webp'
   if (type === 'image/bmp') return '.bmp'
   if (type === 'image/svg+xml') return '.svg'
+  if (type === 'video/mp4') return '.mp4'
+  if (type === 'video/webm') return '.webm'
+  if (type === 'video/quicktime') return '.mov'
+  if (type === 'video/x-matroska') return '.mkv'
+  if (type === 'video/x-msvideo') return '.avi'
+  if (type === 'audio/mpeg') return '.mp3'
+  if (type === 'audio/mp4') return '.m4a'
+  if (type === 'audio/ogg') return '.ogg'
+  if (type === 'audio/flac') return '.flac'
+  if (type === 'audio/wav') return '.wav'
   return ''
 }
 
@@ -3273,6 +3400,359 @@ async function resourceBufferFromUrl(rawUrl) {
     })
     req.on('error', reject)
   })
+}
+
+const REMOTE_MEDIA_CACHE_MAX_BYTES = 500 * 1024 * 1024
+const GENERATED_MEDIA_CACHE_DIR = path.join(app.getPath('userData'), 'generated-media')
+const GENERATED_MEDIA_INDEX_PATH = path.join(GENERATED_MEDIA_CACHE_DIR, 'index.json')
+
+let generatedMediaIndexCache = null
+
+async function loadGeneratedMediaIndex() {
+  if (generatedMediaIndexCache) {
+    return generatedMediaIndexCache
+  }
+
+  try {
+    const raw = await fs.promises.readFile(GENERATED_MEDIA_INDEX_PATH, 'utf8')
+    generatedMediaIndexCache = JSON.parse(raw)
+  } catch {
+    generatedMediaIndexCache = { byRemote: {}, byUrl: {} }
+  }
+
+  if (!generatedMediaIndexCache.byRemote) {
+    generatedMediaIndexCache.byRemote = {}
+  }
+
+  if (!generatedMediaIndexCache.byUrl) {
+    generatedMediaIndexCache.byUrl = {}
+  }
+
+  return generatedMediaIndexCache
+}
+
+async function saveGeneratedMediaIndex(index) {
+  generatedMediaIndexCache = index
+  await fs.promises.mkdir(GENERATED_MEDIA_CACHE_DIR, { recursive: true })
+  await fs.promises.writeFile(GENERATED_MEDIA_INDEX_PATH, JSON.stringify(index, null, 2))
+}
+
+async function saveGeneratedMediaLocally(buffer, kind, filename) {
+  const cacheSubdir = mediaCacheSubdir(kind)
+  const dir = path.join(GENERATED_MEDIA_CACHE_DIR, cacheSubdir)
+  await fs.promises.mkdir(dir, { recursive: true })
+  const localPath = path.join(dir, filename)
+  await fs.promises.writeFile(localPath, buffer)
+
+  return localPath
+}
+
+async function rememberGeneratedMediaMapping({ kind, localPath, profile = null, remotePath = null, url = null }) {
+  const index = await loadGeneratedMediaIndex()
+  const entry = { cachedAt: Date.now(), kind, localPath }
+
+  if (remotePath) {
+    const remoteKey = remoteMediaIndexKey(profile, remotePath)
+    index.byRemote[remoteKey] = entry
+    index.byRemote[String(remotePath)] = entry
+  }
+
+  if (url) {
+    index.byUrl[String(url)] = { ...entry, remotePath: remotePath || null }
+  }
+
+  await saveGeneratedMediaIndex(index)
+}
+
+function remoteMediaIndexKey(profile, remotePath) {
+  const remote = String(remotePath || '').trim()
+  const suffix = profile ? String(profile).trim() : ''
+
+  return suffix ? `${suffix}:${remote}` : remote
+}
+
+function remoteMediaBasename(remotePath) {
+  return path.posix.basename(String(remotePath || '').replace(/\\/g, '/'))
+}
+
+async function lookupLocalMediaCacheEntry(sourcePath, profile = null) {
+  const key = String(sourcePath || '').trim()
+
+  if (!key) {
+    return null
+  }
+
+  const index = await loadGeneratedMediaIndex()
+  const profileKey = remoteMediaIndexKey(profile, key)
+  let entry = index.byRemote[profileKey] || index.byRemote[key] || index.byUrl[key]
+
+  if (!entry?.localPath || !fileExists(entry.localPath)) {
+    entry = null
+    const basename = remoteMediaBasename(key)
+
+    for (const [storedKey, candidate] of Object.entries(index.byRemote)) {
+      const storedRemote = storedKey.includes(':') ? storedKey.slice(storedKey.indexOf(':') + 1) : storedKey
+
+      if (
+        remoteMediaBasename(storedRemote) === basename &&
+        candidate?.localPath &&
+        fileExists(candidate.localPath)
+      ) {
+        entry = candidate
+        index.byRemote[profileKey] = candidate
+        if (profileKey !== key) {
+          index.byRemote[key] = candidate
+        }
+        await saveGeneratedMediaIndex(index)
+        break
+      }
+    }
+  }
+
+  if (!entry?.localPath || !fileExists(entry.localPath)) {
+    return null
+  }
+
+  return entry.localPath
+}
+
+async function fetchRemoteManagedFileBuffer(filePath, profile) {
+  const response = await fetchRemoteManagedFile(filePath, { profile })
+
+  if (response.ok) {
+    return Buffer.from(await response.arrayBuffer())
+  }
+
+  try {
+    const conn = await ensureBackend(profile)
+    const readPath = `/api/files/read?path=${encodeURIComponent(filePath)}`
+    const readResult = await requestJsonForConnection(conn, readPath, { timeoutMs: Math.max(DEFAULT_FETCH_TIMEOUT_MS, 5 * 60_000) })
+    const dataUrl = String(readResult?.data_url || '')
+
+    if (!dataUrl.startsWith('data:')) {
+      return null
+    }
+
+    const payload = dataUrl.split(',', 2)[1]
+
+    return payload ? Buffer.from(payload, 'base64') : null
+  } catch (error) {
+    rememberLog(`[media-cache] managed read fallback failed (${filePath}): ${error.message}`)
+    return null
+  }
+}
+
+async function resolveLocalMediaCache(payload = {}) {
+  const sourcePath = String(payload.path || '').trim()
+  const kind = String(payload.kind || 'file').toLowerCase()
+  const profile = payload.profile ? String(payload.profile) : null
+  const fetchIfMissing = payload.fetchIfMissing !== false
+
+  const existing = await lookupLocalMediaCacheEntry(sourcePath, profile)
+
+  if (existing) {
+    return { cached: true, localPath: existing }
+  }
+
+  if (!fetchIfMissing || !sourcePath || /^https?:\/\//i.test(sourcePath)) {
+    return { cached: false, localPath: null }
+  }
+
+  try {
+    const buffer = await fetchRemoteManagedFileBuffer(sourcePath, profile)
+
+    if (!buffer?.length) {
+      return { cached: false, localPath: null }
+    }
+
+    if (buffer.length > REMOTE_MEDIA_CACHE_MAX_BYTES) {
+      return { cached: false, localPath: null }
+    }
+
+    const ext =
+      path.extname(sourcePath).toLowerCase() ||
+      (kind === 'video' ? '.mp4' : kind === 'audio' ? '.mp3' : '.png')
+    const filename = safeMediaFilename(sourcePath, kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image', ext)
+    const localPath = await saveGeneratedMediaLocally(buffer, kind, filename)
+
+    await rememberGeneratedMediaMapping({ kind, localPath, profile, remotePath: sourcePath })
+
+    rememberLog(`[media-cache] cached remote ${kind} locally: ${localPath}`)
+
+    return { cached: true, localPath }
+  } catch (error) {
+    rememberLog(`[media-cache] local cache fetch failed (${sourcePath}): ${error.message}`)
+    return { cached: false, localPath: null }
+  }
+}
+
+function safeMediaFilename(rawUrl, fallback, extension) {
+  const fromUrl = filenameFromUrl(rawUrl, fallback)
+  const base = path
+    .basename(fromUrl || fallback)
+    .replace(/[^a-z0-9._-]+/gi, '_')
+    .replace(/^_+|_+$/g, '')
+  const withoutExt = base.replace(/\.[a-z0-9]{1,8}$/i, '') || fallback
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '')
+  const random = crypto.randomBytes(4).toString('hex')
+  const ext = extension.startsWith('.') ? extension : `.${extension}`
+
+  return `${withoutExt}_${stamp}_${random}${ext}`
+}
+
+function mediaCacheSubdir(kind) {
+  return kind === 'video' || kind === 'audio' ? 'videos' : 'images'
+}
+
+function dataUrlFromBuffer(buffer, mimeType) {
+  return `data:${mimeType || 'application/octet-stream'};base64,${buffer.toString('base64')}`
+}
+
+async function fetchRemoteManagedFile(filePath, options = {}) {
+  const conn = await ensureBackend(options.profile)
+  const url = `${conn.baseUrl}/api/files/download?path=${encodeURIComponent(filePath)}`
+  const headers = new Headers(options.headers || {})
+
+  if (conn.authMode === 'oauth') {
+    return electronNet.fetch(url, {
+      headers,
+      session: getOauthSession(),
+      useSessionCookies: true
+    })
+  }
+
+  headers.set('X-Hermes-Session-Token', conn.token)
+
+  return electronNet.fetch(url, { headers })
+}
+
+async function requestJsonForConnection(conn, pathName, options = {}) {
+  const url = `${conn.baseUrl}${pathName}`
+  const opts = {
+    method: options.method,
+    body: options.body,
+    timeoutMs: options.timeoutMs || DEFAULT_FETCH_TIMEOUT_MS
+  }
+
+  return conn.authMode === 'oauth' ? fetchJsonViaOauthSession(url, opts) : fetchJson(url, conn.token, opts)
+}
+
+async function remoteJson(profile, pathName, options = {}) {
+  const conn = await ensureBackend(profile)
+  const requestPath = pathWithGlobalRemoteProfile(pathName, profile, {
+    globalRemote: globalRemoteActive(),
+    profileRemoteOverride: profileHasRemoteOverride(profile)
+  })
+
+  return requestJsonForConnection(conn, requestPath, options)
+}
+
+async function remoteHermesHomeCandidates(profile, cacheSubdir, filename) {
+  const candidates = []
+  const add = value => {
+    const text = String(value || '').trim()
+    if (text && !candidates.includes(text)) {
+      candidates.push(text)
+    }
+  }
+
+  try {
+    const status = await remoteJson(profile, '/api/status', { timeoutMs: 8_000 })
+    if (status?.hermes_home) {
+      add(path.posix.join(String(status.hermes_home), 'cache', cacheSubdir, filename))
+    }
+  } catch (error) {
+    rememberLog(`[media-cache] status lookup skipped: ${error.message}`)
+  }
+
+  try {
+    const files = await remoteJson(profile, '/api/files', { timeoutMs: 8_000 })
+    const root = files?.locked_root || files?.root
+    const defaultPath = files?.path
+
+    if (root) {
+      add(path.posix.join(String(root), 'cache', cacheSubdir, filename))
+    }
+
+    if (defaultPath) {
+      add(path.posix.join(String(defaultPath), '.hermes', 'cache', cacheSubdir, filename))
+    }
+  } catch (error) {
+    rememberLog(`[media-cache] files root lookup skipped: ${error.message}`)
+  }
+
+  add(path.posix.join('cache', cacheSubdir, filename))
+
+  return candidates
+}
+
+async function uploadRemoteMediaBuffer(profile, targetPath, buffer, mimeType) {
+  return remoteJson(profile, '/api/files/upload', {
+    body: {
+      data_url: dataUrlFromBuffer(buffer, mimeType),
+      overwrite: true,
+      path: targetPath
+    },
+    method: 'POST',
+    timeoutMs: Math.max(DEFAULT_FETCH_TIMEOUT_MS, 5 * 60_000)
+  })
+}
+
+async function persistGeneratedMediaOnGateway(payload = {}) {
+  const rawUrl = String(payload.url || '').trim()
+  const kind = String(payload.kind || 'file').toLowerCase()
+  const profile = payload.profile ? String(payload.profile) : null
+
+  if (!/^https?:\/\//i.test(rawUrl)) {
+    return { cached: false, path: rawUrl }
+  }
+
+  const { buffer, mimeType } = await resourceBufferFromUrl(rawUrl)
+  if (buffer.length > REMOTE_MEDIA_CACHE_MAX_BYTES) {
+    throw new Error('Generated media is too large to cache on the remote gateway.')
+  }
+
+  const ext =
+    extensionForMimeType(mimeType) ||
+    path.extname(filenameFromUrl(rawUrl, '')).toLowerCase() ||
+    (kind === 'video' ? '.mp4' : '.png')
+  const filename = safeMediaFilename(rawUrl, kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image', ext)
+  const cacheSubdir = mediaCacheSubdir(kind)
+  const localPath = await saveGeneratedMediaLocally(buffer, kind, filename)
+  const candidates = await remoteHermesHomeCandidates(profile, cacheSubdir, filename)
+  let lastError = null
+
+  for (const targetPath of candidates) {
+    try {
+      const uploaded = await uploadRemoteMediaBuffer(profile, targetPath, buffer, mimeType)
+      const remotePath = uploaded?.path || uploaded?.entry?.path || targetPath
+
+      await rememberGeneratedMediaMapping({ kind, localPath, profile, remotePath, url: rawUrl })
+      rememberLog(`[media-cache] cached generated ${kind} locally and on remote gateway: ${remotePath}`)
+
+      return {
+        cached: true,
+        localPath,
+        mimeType,
+        path: remotePath,
+        size: buffer.length
+      }
+    } catch (error) {
+      lastError = error
+      rememberLog(`[media-cache] upload candidate failed (${targetPath}): ${error.message}`)
+    }
+  }
+
+  await rememberGeneratedMediaMapping({ kind, localPath, profile, url: rawUrl })
+  rememberLog(`[media-cache] remote upload failed; kept local generated ${kind}: ${localPath}`)
+
+  return {
+    cached: true,
+    localPath,
+    mimeType,
+    path: localPath,
+    size: buffer.length
+  }
 }
 
 async function copyImageFromUrl(rawUrl) {
@@ -6340,6 +6820,10 @@ ipcMain.handle('hermes:writeClipboard', (_event, text) => {
 })
 
 ipcMain.handle('hermes:saveImageFromUrl', (_event, url) => saveImageFromUrl(String(url || '')))
+
+ipcMain.handle('hermes:persistGeneratedMedia', (_event, payload) => persistGeneratedMediaOnGateway(payload))
+
+ipcMain.handle('hermes:resolveLocalMediaCache', (_event, payload) => resolveLocalMediaCache(payload))
 
 ipcMain.handle('hermes:saveImageBuffer', async (_event, payload) => {
   const data = payload?.data

@@ -975,9 +975,21 @@ export const zhHant = defineLocale({
       BLUEBUBBLES_ALLOW_ALL_USERS: { label: '允許所有 iMessage 使用者', help: '為 true 時略過 BlueBubbles 允許清單。' },
       MATTERMOST_ALLOW_ALL_USERS: { label: '允許所有 Mattermost 使用者' },
       MATTERMOST_HOME_CHANNEL: { label: '主頻道' },
-      QQ_ALLOW_ALL_USERS: { label: '允許所有 QQ 使用者' },
-      QQBOT_HOME_CHANNEL: { label: 'QQ 主頻道', help: 'cron 傳遞的預設頻道或群組。' },
-      QQBOT_HOME_CHANNEL_NAME: { label: 'QQ 主頻道名稱' },
+      QQ_ALLOW_ALL_USERS: {
+        label: '允許所有 QQ 使用者',
+        help: '為 true 時，不使用 QQ 使用者允許清單。',
+        placeholder: 'true 或 false'
+      },
+      QQBOT_HOME_CHANNEL: {
+        label: 'QQ 主頻道',
+        help: 'cron 傳遞和通知的預設 QQ 頻道或群組 openID。',
+        placeholder: 'QQ 主頻道 openID'
+      },
+      QQBOT_HOME_CHANNEL_NAME: {
+        label: 'QQ 主頻道名稱',
+        help: '記錄和狀態輸出中顯示的 QQ 主頻道名稱。',
+        placeholder: 'QQ 主頻道名稱'
+      },
       SLACK_BOT_TOKEN: {
         label: 'Slack bot Token',
         help: '安裝 Slack 應用程式後，在 OAuth & Permissions 中找到 bot Token。',
@@ -1220,6 +1232,7 @@ export const zhHant = defineLocale({
     indexing: '正在索引最近工作階段的成品',
     tabAll: '全部',
     tabImages: '圖片',
+    tabVideos: '影片',
     tabFiles: '檔案',
     tabLinks: '連結',
     noArtifactsTitle: '找不到成品',
@@ -1227,6 +1240,7 @@ export const zhHant = defineLocale({
     failedLoad: '成品載入失敗',
     openFailed: '開啟失敗',
     itemsImage: '張圖片',
+    itemsVideo: '部影片',
     itemsLink: '個連結',
     itemsFile: '個檔案',
     itemsGeneric: '項',
@@ -1241,6 +1255,7 @@ export const zhHant = defineLocale({
     colLocationDefault: '位置',
     colSession: '工作階段',
     kindImage: '圖片',
+    kindVideo: '影片',
     kindFile: '檔案',
     kindLink: '連結',
     chat: '聊天',

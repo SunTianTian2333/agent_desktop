@@ -27,14 +27,12 @@ import { normalizeExternalUrl, openExternalLink, PrettyLink } from '@/lib/extern
 import { createMemoizedMathPlugin } from '@/lib/katex-memo'
 import { preprocessMarkdown } from '@/lib/markdown-preprocess'
 import {
-  filePathFromMediaPath,
-  gatewayMediaDataUrl,
-  isRemoteGateway,
+  downloadMediaPath,
   mediaExternalUrl,
   mediaKind,
   mediaName,
   mediaPathFromMarkdownHref,
-  mediaStreamUrl
+  resolveMediaSrc
 } from '@/lib/media'
 import { previewTargetFromMarkdownHref } from '@/lib/preview-targets'
 import { tailBoundedRemend } from '@/lib/remend-tail'
@@ -104,37 +102,17 @@ function parseMarkdownIntoBlocksCached(markdown: string): string[] {
 }
 
 async function mediaSrc(path: string): Promise<string> {
-  if (/^(?:https?|data):/i.test(path)) {
-    return path
-  }
-
-  // Stream audio/video through the custom protocol: data URLs are capped and
-  // load the whole file into memory, which broke playback for larger videos.
-  if (window.hermesDesktop && ['audio', 'video'].includes(mediaKind(path))) {
-    return mediaStreamUrl(path)
-  }
-
-  // Remote gateway: the image lives on the gateway machine, so read it over the
-  // authenticated API rather than this machine's disk.
-  if (window.hermesDesktop && isRemoteGateway()) {
-    return gatewayMediaDataUrl(path)
-  }
-
-  if (!window.hermesDesktop?.readFileDataUrl) {
-    return mediaExternalUrl(path)
-  }
-
-  return window.hermesDesktop.readFileDataUrl(filePathFromMediaPath(path))
+  return resolveMediaSrc(path)
 }
 
 function OpenMediaButton({ kind, path }: { kind: 'audio' | 'video'; path: string }) {
   return (
     <button
       className="mt-2 bg-transparent text-xs font-medium text-muted-foreground underline underline-offset-4 decoration-current/20 hover:text-foreground"
-      onClick={() => void window.hermesDesktop?.openExternal(mediaExternalUrl(path))}
+      onClick={() => void downloadMediaPath(path)}
       type="button"
     >
-      Open {kind} file
+      Download {kind} file
     </button>
   )
 }
@@ -191,7 +169,7 @@ export function MediaAttachment({ path }: { path: string }) {
       <span className="my-3 block max-w-md rounded-xl border border-border bg-muted/35 p-3">
         <span className="mb-2 block truncate text-xs font-medium text-muted-foreground">{name}</span>
         <audio className="block w-full" controls onError={() => setFailed(true)} preload="metadata" src={src} />
-        {failed && <OpenMediaButton kind="audio" path={path} />}
+        <OpenMediaButton kind="audio" path={path} />
       </span>
     )
   }
@@ -204,9 +182,11 @@ export function MediaAttachment({ path }: { path: string }) {
           className="block max-h-112 w-full rounded-lg bg-black"
           controls
           onError={() => setFailed(true)}
+          playsInline
+          preload="metadata"
           src={src}
         />
-        {failed && <OpenMediaButton kind="video" path={path} />}
+        <OpenMediaButton kind="video" path={path} />
       </span>
     )
   }
@@ -242,6 +222,10 @@ function MarkdownLink({ children, className, href, ...props }: ComponentProps<'a
 
   if (mediaPath) {
     return <MediaAttachment path={mediaPath} />
+  }
+
+  if (href && ['audio', 'video'].includes(mediaKind(href))) {
+    return <MediaAttachment path={href} />
   }
 
   const previewTarget = previewTargetFromMarkdownHref(href)

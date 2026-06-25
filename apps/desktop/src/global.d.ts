@@ -53,6 +53,17 @@ declare global {
       readFileText: (filePath: string) => Promise<HermesReadFileTextResult>
       selectPaths: (options?: HermesSelectPathsOptions) => Promise<string[]>
       writeClipboard: (text: string) => Promise<boolean>
+      persistGeneratedMedia?: (payload: {
+        kind: 'audio' | 'image' | 'video'
+        profile?: null | string
+        url: string
+      }) => Promise<{ cached: boolean; localPath?: string; mimeType?: string; path: string; size?: number }>
+      resolveLocalMediaCache?: (payload: {
+        fetchIfMissing?: boolean
+        kind: 'audio' | 'file' | 'image' | 'video'
+        path: string
+        profile?: null | string
+      }) => Promise<{ cached: boolean; localPath: null | string }>
       saveImageFromUrl: (url: string) => Promise<boolean>
       saveImageBuffer: (data: ArrayBuffer | Uint8Array, ext: string) => Promise<string>
       saveClipboardImage: () => Promise<string>

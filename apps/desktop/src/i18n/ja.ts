@@ -1010,9 +1010,21 @@ export const ja = defineLocale({
       },
       MATTERMOST_ALLOW_ALL_USERS: { label: 'すべての Mattermost ユーザーを許可' },
       MATTERMOST_HOME_CHANNEL: { label: 'ホームチャンネル' },
-      QQ_ALLOW_ALL_USERS: { label: 'すべての QQ ユーザーを許可' },
-      QQBOT_HOME_CHANNEL: { label: 'QQ ホームチャンネル', help: 'Cron 配信のデフォルトチャンネルまたはグループ。' },
-      QQBOT_HOME_CHANNEL_NAME: { label: 'QQ ホームチャンネル名' },
+      QQ_ALLOW_ALL_USERS: {
+        label: 'すべての QQ ユーザーを許可',
+        help: 'true にすると QQ ユーザー許可リストを使用しません。',
+        placeholder: 'true または false'
+      },
+      QQBOT_HOME_CHANNEL: {
+        label: 'QQ ホームチャンネル',
+        help: 'Cron 配信と通知のデフォルト QQ チャンネルまたはグループ openID。',
+        placeholder: 'QQ ホームチャンネル openID'
+      },
+      QQBOT_HOME_CHANNEL_NAME: {
+        label: 'QQ ホームチャンネル名',
+        help: 'ログとステータス出力に表示する QQ ホームチャンネル名。',
+        placeholder: 'QQ ホームチャンネル名'
+      },
       SLACK_BOT_TOKEN: {
         label: 'Slack ボットトークン',
         help: 'Slack アプリをインストール後、OAuth & Permissions のボットトークンを使用してください。',
@@ -1266,6 +1278,7 @@ export const ja = defineLocale({
     indexing: '最近のセッションのアーティファクトをインデックス中',
     tabAll: 'すべて',
     tabImages: '画像',
+    tabVideos: '動画',
     tabFiles: 'ファイル',
     tabLinks: 'リンク',
     noArtifactsTitle: 'アーティファクトが見つかりません',
@@ -1273,6 +1286,7 @@ export const ja = defineLocale({
     failedLoad: 'アーティファクトの読み込みに失敗しました',
     openFailed: '開くことができませんでした',
     itemsImage: '画像',
+    itemsVideo: '動画',
     itemsLink: 'リンク',
     itemsFile: 'ファイル',
     itemsGeneric: '項目',
@@ -1287,6 +1301,7 @@ export const ja = defineLocale({
     colLocationDefault: '場所',
     colSession: 'セッション',
     kindImage: '画像',
+    kindVideo: '動画',
     kindFile: 'ファイル',
     kindLink: 'リンク',
     chat: 'チャット',

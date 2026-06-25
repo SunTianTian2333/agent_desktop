@@ -561,10 +561,6 @@ export function DesktopController({ onLogout }: DesktopControllerProps) {
     requestGateway
   })
 
-  const openProviderSettings = useCallback(() => {
-    navigate(`${SETTINGS_ROUTE}?tab=providers`)
-  }, [navigate])
-
   const modelMenuContent = useMemo(
     () =>
       gatewayState === 'open' ? (
@@ -967,7 +963,7 @@ export function DesktopController({ onLogout }: DesktopControllerProps) {
       )}
       <ModelPickerOverlay gateway={gatewayRef.current || undefined} onSelect={selectModel} />
       <SessionPickerOverlay onResume={resumeSession} />
-      <ModelVisibilityOverlay gateway={gatewayRef.current || undefined} onOpenProviders={openProviderSettings} />
+      <ModelVisibilityOverlay gateway={gatewayRef.current || undefined} />
       <GatewayConnectingOverlay />
       <CommandPalette />
       <SessionSwitcher />
