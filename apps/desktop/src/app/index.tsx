@@ -66,5 +66,5 @@ export default function App() {
     return <LoginScreen initialState={authState} onAuthenticated={setAuthState} />
   }
 
-  return <DesktopController onLogout={() => setAuthState(null)} />
+  return <DesktopController onLogout={() => void window.hermesDesktop?.auth?.getStatus().then(setAuthState)} />
 }

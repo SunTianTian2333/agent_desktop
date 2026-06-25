@@ -447,10 +447,26 @@ export function DesktopController({ onLogout }: DesktopControllerProps) {
       // with few recent sessions isn't windowed out of the cross-profile
       // recency page — the empty-history-on-profile-switch bug.
       const sessionProfile = profileScope === ALL_PROFILES ? 'all' : profileScope
+      const listOptions = { excludeSources: SIDEBAR_EXCLUDED_SOURCES }
 
-      const result = await listAllProfileSessions(limit, 1, 'exclude', 'recent', sessionProfile, {
-        excludeSources: SIDEBAR_EXCLUDED_SOURCES
-      })
+      let result = await listAllProfileSessions(limit, 1, 'exclude', 'recent', sessionProfile, listOptions)
+
+      // Scoped reads avoid the cross-profile recency windowing bug, but some
+      // remote gateways return an empty page for profile=<name> while the
+      // unified all-profiles aggregate still has rows. Retry once unscoped and
+      // filter client-side before accepting an empty sidebar.
+      if (sessionProfile !== 'all' && result.sessions.length === 0) {
+        const fallback = await listAllProfileSessions(limit, 1, 'exclude', 'recent', 'all', listOptions)
+        const scoped = fallback.sessions.filter(s => normalizeProfileKey(s.profile) === sessionProfile)
+
+        if (scoped.length > 0) {
+          result = {
+            ...fallback,
+            sessions: scoped,
+            total: fallback.profile_totals?.[sessionProfile] ?? scoped.length
+          }
+        }
+      }
 
       if (refreshSessionsRequestRef.current === requestId) {
         setSessions(prev => mergeSessionPage(prev, result.sessions, sessionsToKeep()))
@@ -719,7 +735,8 @@ export function DesktopController({ onLogout }: DesktopControllerProps) {
     // already shows the previous profile's model.
     void refreshCurrentModel(true)
     void refreshActiveProfile()
-  }, [activeGatewayProfile, refreshCurrentModel])
+    void refreshSessions().catch(() => undefined)
+  }, [activeGatewayProfile, refreshCurrentModel, refreshSessions])
 
   const composer = useComposerActions({
     activeSessionId,

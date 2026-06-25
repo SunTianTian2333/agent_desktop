@@ -354,6 +354,8 @@ export interface DesktopAuthState {
   bffUrl: string
   error?: string
   hasSavedCredentials: boolean
+  /** Decrypted password for pre-filling the login form when signed out. */
+  savedPassword?: string
   username: string
 }
 

@@ -45,7 +45,7 @@ function loginErrorMessage(err: unknown) {
 
 export function LoginScreen({ initialState, onAuthenticated }: LoginScreenProps) {
   const [username, setUsername] = useState(initialState?.username || '')
-  const [password, setPassword] = useState('')
+  const [password, setPassword] = useState(initialState?.savedPassword || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => loginErrorMessage(initialState?.error || ''))
 

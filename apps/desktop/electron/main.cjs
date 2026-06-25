@@ -4885,6 +4885,7 @@ function readDesktopAuthConfig() {
     if (parsed && typeof parsed === 'object') {
       return {
         bffUrl: String(parsed.bffUrl || ''),
+        manualLoginRequired: Boolean(parsed.manualLoginRequired),
         password: parsed.password && typeof parsed.password === 'object' ? parsed.password : null,
         username: String(parsed.username || '')
       }
@@ -4893,7 +4894,7 @@ function readDesktopAuthConfig() {
     // Missing or malformed auth settings mean "not signed in".
   }
 
-  return { bffUrl: DEFAULT_BFF_BASE_URL, password: null, username: '' }
+  return { bffUrl: DEFAULT_BFF_BASE_URL, manualLoginRequired: false, password: null, username: '' }
 }
 
 function writeDesktopAuthConfig(config) {
@@ -4911,12 +4912,15 @@ function clearDesktopAuthConfig() {
 
 function desktopAuthPublicState(extra = {}) {
   const config = readDesktopAuthConfig()
+  const savedPassword = decryptDesktopSecret(config.password) || ''
+  const authenticated = Boolean(extra.authenticated)
 
   return {
-    authenticated: false,
+    authenticated,
     bffUrl: configuredDesktopBffBaseUrl(),
-    hasSavedCredentials: Boolean(config.username && decryptDesktopSecret(config.password)),
+    hasSavedCredentials: Boolean(config.username && savedPassword),
     username: config.username || '',
+    ...(authenticated || !savedPassword ? {} : { savedPassword }),
     ...extra
   }
 }
@@ -5095,12 +5099,19 @@ async function signInWithDesktopPassword(payload = {}, options = {}) {
     throw new Error('请输入用户名和密码。')
   }
 
+  writeDesktopAuthConfig({
+    manualLoginRequired: true,
+    password: encryptDesktopPassword(password),
+    username
+  })
+
   await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
   const authResponse = await postBffPasswordLogin(bffUrl, username, password)
   await installHostedGatewayAuthCookies(hostedGatewayUrl, authResponse)
   await verifyHostedGatewayRuntime(hostedGatewayUrl)
   saveHostedGatewayConnectionConfig(hostedGatewayUrl)
   writeDesktopAuthConfig({
+    manualLoginRequired: false,
     password: encryptDesktopPassword(password),
     username
   })
@@ -5121,6 +5132,10 @@ async function getDesktopAuthState() {
     return desktopAuthPublicState()
   }
 
+  if (config.manualLoginRequired) {
+    return desktopAuthPublicState({ authenticated: false })
+  }
+
   try {
     return await signInWithDesktopPassword(
       {
@@ -5139,10 +5154,15 @@ async function getDesktopAuthState() {
 }
 
 async function logoutDesktopPasswordAuth() {
+  const config = readDesktopAuthConfig()
   const hostedGatewayUrl = hostedGatewayUrlFromBffBase(configuredDesktopBffBaseUrl())
 
   await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
-  clearDesktopAuthConfig()
+  writeDesktopAuthConfig({
+    manualLoginRequired: true,
+    password: config.password,
+    username: config.username
+  })
   writeDesktopConnectionConfig({ mode: 'local', remote: {}, profiles: readDesktopConnectionConfig().profiles || {} })
   await teardownPrimaryBackendAndWait()
 

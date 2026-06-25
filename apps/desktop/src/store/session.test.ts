@@ -85,6 +85,12 @@ describe('mergeSessionPage', () => {
     expect(mergeSessionPage(previous, incoming, [])).toBe(incoming)
   })
 
+  it('preserves the loaded page when a refresh returns zero rows', () => {
+    const previous = [session({ id: 'a' }), session({ id: 'b' })]
+
+    expect(mergeSessionPage(previous, [], [])).toBe(previous)
+  })
+
   it('keeps a still-working session the server omitted', () => {
     // Repro of the disappearing-sessions bug: A finished and is returned by the
     // server, but B and C are mid-first-response (message_count 0 in the DB) so

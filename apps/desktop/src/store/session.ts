@@ -146,6 +146,13 @@ export function mergeSessionPage(
 ): SessionInfo[] {
   const keep = keepIds instanceof Set ? keepIds : new Set(keepIds)
 
+  // A refresh that returns zero rows while we still have a loaded page is
+  // almost always a transient/read bug (scoped remote aggregator, network
+  // blip). Keep the last-known list instead of wiping the sidebar.
+  if (incoming.length === 0 && previous.length > 0) {
+    return previous
+  }
+
   if (keep.size === 0) {
     return incoming
   }

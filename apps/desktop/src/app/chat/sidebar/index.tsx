@@ -387,10 +387,29 @@ export function ChatSidebar({
   // that profile's sessions (clean rows, no per-row tags); ALL fans every
   // profile in, grouped by profile below. Single-profile users land here with
   // scope === their only profile, so nothing is filtered out.
-  const visibleSessions = useMemo(
-    () => (showAllProfiles ? sessions : sessions.filter(s => normalizeProfileKey(s.profile) === profileScope)),
-    [sessions, showAllProfiles, profileScope]
-  )
+  const visibleSessions = useMemo(() => {
+    const scoped = showAllProfiles
+      ? sessions
+      : sessions.filter(s => normalizeProfileKey(s.profile) === profileScope)
+
+    if (!activeSidebarSessionId) {
+      return scoped
+    }
+
+    // Keep the routed chat visible even when its owning profile tag doesn't
+    // match the sidebar scope (common on global-remote Windows builds where
+    // scoped aggregator reads can come back empty while the live session row
+    // carries a different profile field).
+    if (scoped.some(s => s.id === activeSidebarSessionId || s._lineage_root_id === activeSidebarSessionId)) {
+      return scoped
+    }
+
+    const active = sessions.find(
+      s => s.id === activeSidebarSessionId || s._lineage_root_id === activeSidebarSessionId
+    )
+
+    return active ? [active, ...scoped] : scoped
+  }, [sessions, showAllProfiles, profileScope, activeSidebarSessionId])
 
   // Agent session order is pinned to creation time (started_at), NOT activity —
   // a new message must never float a session to the top. Position only changes
@@ -739,7 +758,10 @@ export function ChatSidebar({
 
   const showSessionSkeletons = sessionsLoading && sortedSessions.length === 0
 
-  const showSessionSections = showSessionSkeletons || sortedSessions.length > 0
+  // Always mount search + session sections while the sidebar body is visible.
+  // Gating on a non-empty list hid the whole block on Windows when the scoped
+  // fetch came back empty even though chats existed on the server.
+  const showSessionSections = contentVisible
 
   // Each reorderable list reports its OWN new id order; persisting is a direct,
   // typed write — no id-prefix sniffing to figure out which level moved.
