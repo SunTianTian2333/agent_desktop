@@ -7,6 +7,7 @@ const path = require('node:path')
 const {
   runBootstrap,
   resolveInstallScript,
+  resolveBundledInstallScript,
   installedAgentInstallScript,
   cachedScriptPath
 } = require('./bootstrap-runner.cjs')
@@ -75,6 +76,50 @@ test('resolveInstallScript prefers a cached script without touching the network'
 
     assert.equal(result.source, 'cache')
     assert.equal(result.path, cached)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('resolveBundledInstallScript finds the staged installer under resourcesPath', () => {
+  const home = mkTmpHome()
+  try {
+    const bundledDir = path.join(home, 'bundled-installer')
+    fs.mkdirSync(bundledDir, { recursive: true })
+    const bundled = path.join(bundledDir, SCRIPT_NAME)
+    fs.writeFileSync(bundled, '#!/bin/sh\necho bundled\n')
+
+    assert.equal(resolveBundledInstallScript({ resourcesPath: home, appRoot: null }), bundled)
+    assert.equal(resolveBundledInstallScript({ resourcesPath: null, appRoot: null }), null)
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('resolveInstallScript uses bundled installer without touching the network', async () => {
+  const home = mkTmpHome()
+  try {
+    const resourcesPath = path.join(home, 'resources')
+    const bundledDir = path.join(resourcesPath, 'bundled-installer')
+    fs.mkdirSync(bundledDir, { recursive: true })
+    const bundled = path.join(bundledDir, SCRIPT_NAME)
+    fs.writeFileSync(bundled, '#!/bin/sh\necho bundled\n')
+
+    const commit = 'b'.repeat(40)
+    const result = await resolveInstallScript({
+      installStamp: { commit },
+      sourceRepoRoot: null,
+      hermesHome: home,
+      resourcesPath,
+      appRoot: null,
+      emit: () => {},
+      _download: async () => {
+        throw new Error('network should not be called when bundled installer is present')
+      }
+    })
+
+    assert.equal(result.source, 'bundled')
+    assert.equal(result.path, bundled)
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }

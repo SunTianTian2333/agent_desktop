@@ -13,9 +13,9 @@ const RELEASE_ROOT = path.join(DESKTOP_ROOT, 'release')
 const PLATFORM = process.platform
 
 // Platform-specific packaged-app layout. The thin installer ships an Electron
-// app shell plus extraResources (install-stamp.json + native-deps/) -- it
-// no longer bundles the Hermes Agent Python payload (that's fetched at first
-// launch via install.ps1 / install.sh, per the Phase 1 thin-installer flow).
+// app shell plus extraResources (install-stamp.json + bundled-installer/ +
+// bundled-agent/ + native-deps/) -- dist builds can ship a prebuilt Agent
+// runtime for offline first launch via bundled-agent.cjs.
 const APP = (() => {
   if (PLATFORM === 'darwin') {
     const appPath = path.join(RELEASE_ROOT, `mac-${ARCH}`, 'Hermes.app')
@@ -275,27 +275,24 @@ function launchFresh() {
   return { runtimeRoot: path.join(hermesHome, 'hermes-agent', 'venv') }
 }
 
-// Validate the packaged bundle matches the thin-installer architecture:
-//   - The Hermes Agent Python payload is NOT shipped (it's fetched at first
-//     launch via install.ps1's stage protocol).
+// Validate the packaged bundle:
 //   - install-stamp.json IS shipped in resources/ with a valid commit + branch.
-//   - native-deps/@homebridge/node-pty-prebuilt-multiarch/ IS shipped with
-//     the package.json + lib/ + at least one .node binary (the renderer's
-//     integrated terminal needs this; see Phase 1F.6).
-//   - The renderer's dist/index.html is reachable (either unpacked or
-//     inside app.asar).
+//   - bundled-installer/install.{sh,ps1} IS shipped for offline bootstrap.
+//   - bundled-agent/ carries a prebuilt runtime when dist was built with
+//     HERMES_DESKTOP_BUNDLE_AGENT=1 (dist:* scripts set this automatically).
+//   - native-deps/node-pty IS shipped for the integrated terminal.
+//   - The renderer's dist/index.html is reachable (either unpacked or in asar).
 function validateBundle() {
   if (!exists(APP.binary)) {
     die(`Missing packaged app binary: ${APP.binary}`)
   }
 
-  // Negative assertion: the OLD fat-installer factory payload must NOT be
-  // present anymore. If a stray ship of hermes_cli sneaks back in we want
-  // to fail loudly rather than re-introduce the 400MB delta we just removed.
+  // Legacy fat layout placed the agent directly under resources/hermes-agent/.
   const staleFactoryMarker = path.join(APP.resourcesPath, 'hermes-agent', 'hermes_cli', 'main.py')
   if (exists(staleFactoryMarker)) {
     die(
-      `Thin-installer regression: factory-payload file should NOT be in the package: ${staleFactoryMarker}`
+      `Legacy factory-payload layout should NOT be used anymore: ${staleFactoryMarker}. ` +
+        'Use resources/bundled-agent/hermes-home/hermes-agent/ instead.'
     )
   }
 
@@ -315,6 +312,42 @@ function validateBundle() {
   }
   if (!stamp.branch || typeof stamp.branch !== 'string') {
     die(`install-stamp.json is missing the branch field: ${JSON.stringify(stamp)}`)
+  }
+
+  const bundledScriptName = process.platform === 'win32' ? 'install.ps1' : 'install.sh'
+  const bundledScriptPath = path.join(APP.resourcesPath, 'bundled-installer', bundledScriptName)
+  if (!exists(bundledScriptPath)) {
+    die(`Missing bundled installer script (required for offline bootstrap): ${bundledScriptPath}`)
+  }
+
+  const bundledAgentManifestPath = path.join(APP.resourcesPath, 'bundled-agent', 'manifest.json')
+  if (!exists(bundledAgentManifestPath)) {
+    die(`Missing bundled-agent/manifest.json: ${bundledAgentManifestPath}`)
+  }
+  let bundledManifest
+  try {
+    bundledManifest = JSON.parse(fs.readFileSync(bundledAgentManifestPath, 'utf8'))
+  } catch (err) {
+    die(`bundled-agent/manifest.json is not valid JSON: ${err.message}`)
+  }
+  if (bundledManifest.skipped !== true && bundledManifest.bundled !== false) {
+    const bundledAgentRoot = path.join(
+      APP.resourcesPath,
+      'bundled-agent',
+      'hermes-home',
+      'hermes-agent'
+    )
+    const bundledMainPy = path.join(bundledAgentRoot, 'hermes_cli', 'main.py')
+    const bundledPython =
+      process.platform === 'win32'
+        ? path.join(bundledAgentRoot, 'venv', 'Scripts', 'python.exe')
+        : path.join(bundledAgentRoot, 'venv', 'bin', 'python')
+    if (!exists(bundledMainPy)) {
+      die(`Missing bundled agent source in package: ${bundledMainPy}`)
+    }
+    if (!exists(bundledPython)) {
+      die(`Missing bundled agent venv in package: ${bundledPython}`)
+    }
   }
 
   // Positive assertion: node-pty native deps shipped

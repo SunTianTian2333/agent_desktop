@@ -81,6 +81,25 @@ function resolveLocalInstallScript(sourceRepoRoot) {
   }
 }
 
+// Installer scripts copied at build time into resources/bundled-installer/
+// (packaged) or apps/desktop/build/bundled-installer/ (local npm run start).
+function resolveBundledInstallScript({ resourcesPath, appRoot }) {
+  const script = installScriptName()
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'bundled-installer', script) : null,
+    appRoot ? path.join(appRoot, 'build', 'bundled-installer', script) : null
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.R_OK)
+      return candidate
+    } catch {
+      // try next candidate
+    }
+  }
+  return null
+}
+
 function bootstrapCacheDir(hermesHome) {
   return path.join(hermesHome, 'bootstrap-cache')
 }
@@ -179,7 +198,15 @@ function downloadInstallScript(commit, destPath) {
   })
 }
 
-async function resolveInstallScript({ installStamp, sourceRepoRoot, hermesHome, emit, _download = downloadInstallScript }) {
+async function resolveInstallScript({
+  installStamp,
+  sourceRepoRoot,
+  hermesHome,
+  resourcesPath,
+  appRoot,
+  emit,
+  _download = downloadInstallScript
+}) {
   // 1. Dev shortcut: prefer a local checkout's installer so we can iterate
   //    without pushing. SOURCE_REPO_ROOT comes from main.cjs (path.resolve
   //    of APP_ROOT/../..).
@@ -206,7 +233,16 @@ async function resolveInstallScript({ installStamp, sourceRepoRoot, hermesHome, 
     })
     return { path: cached, source: 'cache', commit: installStamp.commit, kind: installScriptKind() }
   } catch {
-    // not cached; download
+    // not cached; try bundled or download
+  }
+
+  const bundledScript = resolveBundledInstallScript({ resourcesPath, appRoot })
+  if (bundledScript) {
+    emit({
+      type: 'log',
+      line: `[bootstrap] using bundled ${installScriptName()} at ${bundledScript}`
+    })
+    return { path: bundledScript, source: 'bundled', commit: installStamp.commit, kind: installScriptKind() }
   }
 
   emit({
@@ -655,7 +691,14 @@ async function runBootstrap(opts) {
 
   try {
     // 1. Resolve the platform installer.
-    const scriptInfo = await resolveInstallScript({ installStamp, sourceRepoRoot, hermesHome, emit })
+    const scriptInfo = await resolveInstallScript({
+      installStamp,
+      sourceRepoRoot,
+      hermesHome,
+      resourcesPath: opts.resourcesPath,
+      appRoot: opts.appRoot,
+      emit
+    })
     const installerKind = scriptInfo.kind || 'powershell'
 
     // 2. Fetch manifest
@@ -723,6 +766,7 @@ module.exports = {
   // Exposed for testability
   parseStageResult,
   resolveLocalInstallScript,
+  resolveBundledInstallScript,
   resolveInstallScript,
   installedAgentInstallScript,
   cachedScriptPath

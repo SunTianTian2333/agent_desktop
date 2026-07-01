@@ -10,37 +10,6 @@ permissions:
   contents: write
 
 jobs:
-  # sync job removed — no longer syncing from hermes-agent
-  # sync:
-  #   runs-on: ubuntu-latest
-  #   outputs:
-  #     has_new_commits: ${{ steps.check.outputs.has_new_commits }}
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #       with:
-  #         ref: main
-  #         fetch-depth: 0
-  #     - name: Fetch source repo
-  #       run: |
-  #         git remote add source https://github.com/jiawenyao401/hermes-agent.git
-  #         git fetch source custom/20260616_transform
-  #     - name: Check for new commits
-  #       id: check
-  #       run: |
-  #         BEHIND=$(git rev-list --count main..source/custom/20260616_transform 2>/dev/null || echo "0")
-  #         echo "has_new_commits=$([ "$BEHIND" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-  #     - name: Merge source and push
-  #       if: steps.check.outputs.has_new_commits == 'true'
-  #       run: |
-  #         git config user.name "hermes-agent-sync[bot]"
-  #         git config user.email "hermes-agent-sync[bot]@users.noreply.github.com"
-  #         git merge --no-commit source/custom/20260616_transform --allow-unrelated-histories
-  #         git reset HEAD -- .github/workflows/
-  #         git checkout HEAD -- .github/workflows/
-  #         git clean -fd .github/workflows/
-  #         git commit --no-edit
-  #         git push origin main
-
   build:
     strategy:
       fail-fast: false
@@ -51,12 +20,16 @@ jobs:
           - windows-latest
         include:
           - os: ubuntu-latest
-            dist_script: builder -- --linux AppImage
+            # AppImage only — deb/rpm are not needed for CI release uploads.
+            package_cmd: |
+              npm run build
+              npm run builder -- --linux AppImage
           - os: macos-latest
-            dist_script: builder -- --mac
+            package_cmd: npm run dist:mac
           - os: windows-latest
-            dist_script: builder -- --win
+            package_cmd: npm run dist:win
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     concurrency:
       group: desktop-build-${{ matrix.os }}
       cancel-in-progress: false
@@ -71,6 +44,17 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "24"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl xz-utils build-essential ripgrep
 
       - name: Install dependencies
         run: npm install
@@ -121,15 +105,71 @@ jobs:
           console.log(`Injected BFF base URL: ${bffBaseUrl}`)
           NODE
 
-      - name: Build desktop app
-        working-directory: apps/desktop
-        run: npm run build
-
-      - name: Package desktop app (${{ matrix.os }})
+      - name: Build and package desktop app (${{ matrix.os }})
         working-directory: apps/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npm run ${{ matrix.dist_script }}
+          # Ship a prebuilt Agent runtime inside the installer for offline first launch.
+          HERMES_DESKTOP_BUNDLE_AGENT: "1"
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: ${{ matrix.package_cmd }}
+
+      - name: Verify bundled agent payload
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="apps/desktop/build/bundled-agent/manifest.json"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "Missing bundled agent manifest: $MANIFEST"
+            exit 1
+          fi
+          node <<'NODE'
+          const fs = require('node:fs')
+          const path = require('node:path')
+
+          const manifest = JSON.parse(fs.readFileSync('apps/desktop/build/bundled-agent/manifest.json', 'utf8'))
+          if (manifest.skipped === true || manifest.bundled === false) {
+            throw new Error(`Expected offline bundled agent payload, got skip marker: ${JSON.stringify(manifest)}`)
+          }
+
+          const agentRoot = path.join('apps/desktop/build/bundled-agent/hermes-home/hermes-agent')
+          const pythonRel =
+            process.platform === 'win32'
+              ? path.join('venv', 'Scripts', 'python.exe')
+              : path.join('venv', 'bin', 'python')
+
+          for (const rel of [path.join('hermes_cli', 'main.py'), pythonRel]) {
+            const target = path.join(agentRoot, rel)
+            if (!fs.existsSync(target)) {
+              throw new Error(`Bundled agent payload incomplete: missing ${target}`)
+            }
+          }
+
+          console.log(`Verified bundled agent payload at commit ${manifest.commit.slice(0, 12)}`)
+          NODE
+
+      - name: Verify bundled agent payload (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $manifestPath = "apps/desktop/build/bundled-agent/manifest.json"
+          if (-not (Test-Path $manifestPath)) {
+            throw "Missing bundled agent manifest: $manifestPath"
+          }
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.skipped -eq $true -or $manifest.bundled -eq $false) {
+            throw "Expected offline bundled agent payload, got skip marker: $($manifest | ConvertTo-Json -Compress)"
+          }
+          $agentRoot = "apps/desktop/build/bundled-agent/hermes-home/hermes-agent"
+          foreach ($rel in @("hermes_cli/main.py", "venv/Scripts/python.exe")) {
+            $target = Join-Path $agentRoot $rel
+            if (-not (Test-Path $target)) {
+              throw "Bundled agent payload incomplete: missing $target"
+            }
+          }
+          Write-Host "Verified bundled agent payload at commit $($manifest.commit.Substring(0, 12))"
 
       - name: Upload to GitHub Release
         shell: bash
@@ -143,7 +183,7 @@ jobs:
           gh release view "$TAG_NAME" >/dev/null 2>&1 || \
             gh release create "$TAG_NAME" \
               --title "$TAG_NAME" \
-              --notes "Auto build $(date -u +'%Y-%m-%d')"
+              --notes "Auto build $(date -u +'%Y-%m-%d') with offline bundled Agent runtime."
 
           find apps/desktop/release -maxdepth 1 -type f -exec \
             gh release upload "$TAG_NAME" {} --clobber \;

@@ -25,6 +25,7 @@ const { pathToFileURL } = require('node:url')
 const { execFileSync, spawn } = require('node:child_process')
 const { detectRemoteDisplay, isWindowsBinaryPathInWsl, isWslEnvironment } = require('./bootstrap-platform.cjs')
 const { runBootstrap } = require('./bootstrap-runner.cjs')
+const { hasBundledAgentPayload, seedBundledAgent } = require('./bundled-agent.cjs')
 const {
   buildSessionWindowUrl,
   chatWindowWebPreferences,
@@ -2840,31 +2841,77 @@ async function ensureRuntime(backend) {
       void 0
     }
 
+    const emitBootstrap = ev => {
+      try {
+        rememberLog(`[bootstrap] ${JSON.stringify(ev)}`)
+      } catch {
+        void 0
+      }
+      try {
+        broadcastBootstrapEvent(ev)
+      } catch {
+        void 0
+      }
+    }
+
+    if (
+      process.env.HERMES_DESKTOP_SKIP_BUNDLED_AGENT !== '1' &&
+      hasBundledAgentPayload({ resourcesPath: process.resourcesPath, appRoot: APP_ROOT })
+    ) {
+      rememberLog('[bootstrap] bundled agent payload detected; attempting offline seed')
+      try {
+        broadcastBootstrapEvent({
+          type: 'manifest',
+          stages: [
+            {
+              name: 'bundled-agent',
+              title: 'Install bundled AgentOS runtime',
+              category: 'runtime',
+              needs_user_input: false
+            }
+          ],
+          protocolVersion: 1
+        })
+      } catch {
+        void 0
+      }
+
+      const seedResult = await seedBundledAgent({
+        resourcesPath: process.resourcesPath,
+        appRoot: APP_ROOT,
+        hermesHome: HERMES_HOME,
+        activeRoot: ACTIVE_HERMES_ROOT,
+        emit: emitBootstrap,
+        installStamp: backend.installStamp
+      })
+
+      if (seedResult.ok) {
+        writeBootstrapMarker({
+          pinnedCommit: seedResult.pinnedCommit || backend.installStamp?.commit || null,
+          pinnedBranch: seedResult.pinnedBranch || backend.installStamp?.branch || null
+        })
+        emitBootstrap({ type: 'complete', marker: readBootstrapMarker() })
+        rememberLog('[bootstrap] bundled agent seed complete; re-resolving backend')
+        return ensureRuntime(resolveHermesBackend(backend.args))
+      }
+
+      rememberLog(
+        `[bootstrap] bundled agent seed failed (${seedResult.error || 'unknown'}); falling back to network bootstrap`
+      )
+    }
+
     bootstrapAbortController = new AbortController()
 
     const bootstrapResult = await runBootstrap({
       installStamp: backend.installStamp,
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
+      resourcesPath: process.resourcesPath,
+      appRoot: APP_ROOT,
       hermesHome: HERMES_HOME,
       logRoot: path.join(HERMES_HOME, 'logs'),
       abortSignal: bootstrapAbortController.signal,
-      onEvent: ev => {
-        // Tee every bootstrap event to (a) the desktop log for forensics
-        // and (b) the renderer for live progress UI. Either may be absent;
-        // tolerate both gracefully so a renderer crash doesn't stall the
-        // bootstrap and a log-write failure doesn't suppress the UI signal.
-        try {
-          rememberLog(`[bootstrap] ${JSON.stringify(ev)}`)
-        } catch {
-          void 0
-        }
-        try {
-          broadcastBootstrapEvent(ev)
-        } catch {
-          void 0
-        }
-      },
+      onEvent: emitBootstrap,
       writeMarker: writeBootstrapMarker
     })
 
