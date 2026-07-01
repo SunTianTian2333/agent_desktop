@@ -57,13 +57,21 @@ const COPY_SKIP_DIRS = new Set([
   '.ruff_cache',
   '.idea',
   '.cursor',
+  '.git',
   'build',
   'release',
   'dist',
   '.agent-payload-work',
   'bundled-agent',
   'bundled-installer',
-  'native-deps'
+  'native-deps',
+  // Non-runtime repo content. Keeps the offline payload small and avoids
+  // Windows MAX_PATH / WiX LGHT0103 failures on deep website i18n paths.
+  'website',
+  'tests',
+  '.github',
+  'desktop',
+  'bootstrap-installer'
 ])
 
 function shouldCopyRelative(relPath) {
@@ -369,7 +377,7 @@ function main() {
   }
 }
 
-module.exports = { buildStagesForPlatform, bootstrapWindowsManagedUv }
+module.exports = { buildStagesForPlatform, bootstrapWindowsManagedUv, shouldCopyRelative }
 
 if (require.main === module) {
   main()
