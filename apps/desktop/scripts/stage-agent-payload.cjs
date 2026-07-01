@@ -26,7 +26,26 @@ const OUTPUT_ROOT = path.join(APP_ROOT, 'build', 'bundled-agent')
 const STAMP_FILE = path.join(APP_ROOT, 'build', 'install-stamp.json')
 const MANIFEST_SCHEMA_VERSION = 1
 
-const BUILD_STAGES = ['prerequisites', 'venv', 'python-deps', 'node-deps', 'path', 'config']
+function buildStagesForPlatform(platform = process.platform) {
+  if (platform === 'win32') {
+    // install.ps1 stage names differ from install.sh. Skip repository because
+    // we copy the checkout into the staging tree before running stages.
+    return [
+      'uv',
+      'python',
+      'git',
+      'node',
+      'system-packages',
+      'venv',
+      'dependencies',
+      'node-deps',
+      'path',
+      'config-templates',
+      'platform-sdks'
+    ]
+  }
+  return ['prerequisites', 'venv', 'python-deps', 'node-deps', 'path', 'config']
+}
 
 const COPY_SKIP_DIRS = new Set([
   'node_modules',
@@ -130,7 +149,17 @@ function runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp }) {
   const isWin = process.platform === 'win32'
   let args
   if (isWin) {
-    args = ['-Stage', stage, '-NonInteractive', '-Json']
+    args = [
+      '-Stage',
+      stage,
+      '-NonInteractive',
+      '-Json',
+      '-SkipSetup',
+      '-HermesHome',
+      hermesHome,
+      '-InstallDir',
+      installDir
+    ]
     if (stamp.commit) args.push('-Commit', stamp.commit)
     if (stamp.branch) args.push('-Branch', stamp.branch)
   } else {
@@ -262,7 +291,7 @@ function main() {
     copyRepoToAgentDir(installDir, workRoot)
     fs.writeFileSync(path.join(installDir, '.install_method'), 'bundled\n', 'utf8')
 
-    for (const stage of BUILD_STAGES) {
+    for (const stage of buildStagesForPlatform()) {
       runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp })
     }
 
@@ -275,4 +304,8 @@ function main() {
   }
 }
 
-main()
+module.exports = { buildStagesForPlatform }
+
+if (require.main === module) {
+  main()
+}
