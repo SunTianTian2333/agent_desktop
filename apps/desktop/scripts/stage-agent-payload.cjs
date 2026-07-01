@@ -1,0 +1,257 @@
+'use strict'
+
+/**
+ * Stage a complete Hermes Agent runtime for offline first-launch bootstrap.
+ *
+ * When HERMES_DESKTOP_BUNDLE_AGENT=1 (set automatically by dist:* scripts),
+ * this script:
+ *   1. Copies the repo checkout into a staging HERMES_HOME/hermes-agent tree
+ *   2. Runs install.sh / install.ps1 bootstrap stages locally (build-time
+ *      network is OK) to create venv, Python deps, node deps, path shims,
+ *      and config templates
+ *   3. Writes build/bundled-agent/{manifest.json,hermes-home/} for
+ *      electron-builder extraResources
+ *
+ * Skip with HERMES_DESKTOP_SKIP_AGENT_PAYLOAD=1 (fast dev builds).
+ */
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+
+const APP_ROOT = path.resolve(__dirname, '..')
+const REPO_ROOT = path.resolve(APP_ROOT, '..', '..')
+const WORK_ROOT = path.join(APP_ROOT, 'build', '.agent-payload-work')
+const OUTPUT_ROOT = path.join(APP_ROOT, 'build', 'bundled-agent')
+const STAMP_FILE = path.join(APP_ROOT, 'build', 'install-stamp.json')
+const MANIFEST_SCHEMA_VERSION = 1
+
+const BUILD_STAGES = ['prerequisites', 'venv', 'python-deps', 'node-deps', 'path', 'config']
+
+const COPY_SKIP_DIRS = new Set([
+  'node_modules',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.idea',
+  '.cursor',
+  'release',
+  'dist',
+  '.agent-payload-work',
+  'bundled-agent',
+  'bundled-installer',
+  'native-deps'
+])
+
+function shouldCopyRelative(relPath) {
+  const parts = relPath.split(/[/\\]/).filter(Boolean)
+  return !parts.some(part => COPY_SKIP_DIRS.has(part))
+}
+
+function ensureDir(target) {
+  fs.mkdirSync(target, { recursive: true })
+}
+
+function readInstallStamp() {
+  if (!fs.existsSync(STAMP_FILE)) {
+    throw new Error(
+      `[stage-agent-payload] missing ${STAMP_FILE}. Run write-build-stamp.cjs first.`
+    )
+  }
+  return JSON.parse(fs.readFileSync(STAMP_FILE, 'utf8'))
+}
+
+function installScriptPath() {
+  return path.join(
+    REPO_ROOT,
+    'scripts',
+    process.platform === 'win32' ? 'install.ps1' : 'install.sh'
+  )
+}
+
+function venvPythonRelative() {
+  return process.platform === 'win32'
+    ? path.join('venv', 'Scripts', 'python.exe')
+    : path.join('venv', 'bin', 'python')
+}
+
+function copyRepoToAgentDir(destAgentDir) {
+  ensureDir(destAgentDir)
+  const entries = fs.readdirSync(REPO_ROOT, { withFileTypes: true })
+  for (const entry of entries) {
+    const src = path.join(REPO_ROOT, entry.name)
+    const rel = entry.name
+    if (!shouldCopyRelative(rel)) continue
+    const dest = path.join(destAgentDir, rel)
+    fs.cpSync(src, dest, {
+      recursive: true,
+      force: true,
+      filter: srcPath => shouldCopyRelative(path.relative(REPO_ROOT, srcPath))
+    })
+  }
+}
+
+function parseStageJson(stdout) {
+  const lines = stdout.split('\n').map(line => line.trim()).filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (!lines[i].startsWith('{')) continue
+    try {
+      return JSON.parse(lines[i])
+    } catch {
+      // keep scanning
+    }
+  }
+  return null
+}
+
+function runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp }) {
+  const isWin = process.platform === 'win32'
+  let args
+  if (isWin) {
+    args = ['-Stage', stage, '-NonInteractive', '-Json']
+    if (stamp.commit) args.push('-Commit', stamp.commit)
+    if (stamp.branch) args.push('-Branch', stamp.branch)
+  } else {
+    args = [
+      '--stage',
+      stage,
+      '--non-interactive',
+      '--json',
+      '--dir',
+      installDir,
+      '--hermes-home',
+      hermesHome,
+      '--skip-setup'
+    ]
+    if (stamp.branch) args.push('--branch', stamp.branch)
+    if (stamp.commit) args.push('--commit', stamp.commit)
+  }
+
+  const command = isWin ? 'powershell.exe' : 'bash'
+  const commandArgs = isWin
+    ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args]
+    : [scriptPath, ...args]
+
+  console.log(`[stage-agent-payload] running stage ${stage}...`)
+  const result = spawnSync(command, commandArgs, {
+    cwd: REPO_ROOT,
+    env: { ...process.env, HERMES_HOME: hermesHome },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+
+  if (result.status !== 0) {
+    const json = parseStageJson(result.stdout || '')
+    const reason = json?.reason || result.stderr?.trim() || `exit ${result.status}`
+    throw new Error(`[stage-agent-payload] stage '${stage}' failed: ${reason}`)
+  }
+
+  const json = parseStageJson(result.stdout || '')
+  if (json && json.ok === false && json.skipped !== true) {
+    throw new Error(
+      `[stage-agent-payload] stage '${stage}' reported failure: ${json.reason || 'unknown'}`
+    )
+  }
+}
+
+function verifyStagedPayload(hermesHome, installDir) {
+  const mainPy = path.join(installDir, 'hermes_cli', 'main.py')
+  const python = path.join(installDir, venvPythonRelative())
+  if (!fs.existsSync(mainPy)) {
+    throw new Error(`[stage-agent-payload] missing hermes_cli/main.py at ${mainPy}`)
+  }
+  if (!fs.existsSync(python)) {
+    throw new Error(`[stage-agent-payload] missing venv python at ${python}`)
+  }
+  console.log(
+    `[stage-agent-payload] verified agent payload at ${path.relative(REPO_ROOT, installDir)}`
+  )
+  if (fs.existsSync(path.join(hermesHome, 'bin'))) {
+    console.log(`[stage-agent-payload] staged HERMES_HOME tools under ${path.relative(REPO_ROOT, hermesHome)}`)
+  }
+}
+
+function writeOutputManifest(stamp, hermesHome) {
+  const payload = {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    commit: stamp.commit,
+    branch: stamp.branch || null,
+    platform: process.platform,
+    arch: process.env.npm_config_arch || process.arch,
+    builtAt: new Date().toISOString(),
+    source: stamp.source || 'local'
+  }
+  fs.writeFileSync(
+    path.join(OUTPUT_ROOT, 'manifest.json'),
+    JSON.stringify(payload, null, 2) + '\n',
+    'utf8'
+  )
+
+  const destHome = path.join(OUTPUT_ROOT, 'hermes-home')
+  fs.cpSync(hermesHome, destHome, { recursive: true, force: true })
+  console.log(
+    `[stage-agent-payload] wrote ${path.relative(APP_ROOT, OUTPUT_ROOT)} ` +
+      `(commit ${String(stamp.commit).slice(0, 12)})`
+  )
+}
+
+function writeSkippedMarker(reason) {
+  fs.rmSync(OUTPUT_ROOT, { recursive: true, force: true })
+  ensureDir(OUTPUT_ROOT)
+  fs.writeFileSync(
+    path.join(OUTPUT_ROOT, 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: MANIFEST_SCHEMA_VERSION,
+      bundled: false,
+      skipped: true,
+      reason,
+      builtAt: new Date().toISOString()
+    }) + '\n',
+    'utf8'
+  )
+  console.log(`[stage-agent-payload] wrote skip marker (${reason})`)
+}
+
+function main() {
+  if (process.env.HERMES_DESKTOP_SKIP_AGENT_PAYLOAD === '1') {
+    writeSkippedMarker('HERMES_DESKTOP_SKIP_AGENT_PAYLOAD=1')
+    return
+  }
+  if (process.env.HERMES_DESKTOP_BUNDLE_AGENT !== '1') {
+    writeSkippedMarker('HERMES_DESKTOP_BUNDLE_AGENT not set')
+    return
+  }
+
+  const stamp = readInstallStamp()
+  const scriptPath = installScriptPath()
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error(`[stage-agent-payload] missing installer script: ${scriptPath}`)
+  }
+
+  const hermesHome = path.join(WORK_ROOT, 'hermes-home')
+  const installDir = path.join(hermesHome, 'hermes-agent')
+
+  fs.rmSync(WORK_ROOT, { recursive: true, force: true })
+  fs.rmSync(OUTPUT_ROOT, { recursive: true, force: true })
+  ensureDir(hermesHome)
+
+  console.log('[stage-agent-payload] copying source checkout...')
+  copyRepoToAgentDir(installDir)
+  fs.writeFileSync(path.join(installDir, '.install_method'), 'bundled\n', 'utf8')
+
+  for (const stage of BUILD_STAGES) {
+    runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp })
+  }
+
+  verifyStagedPayload(hermesHome, installDir)
+
+  ensureDir(OUTPUT_ROOT)
+  writeOutputManifest(stamp, hermesHome)
+
+  fs.rmSync(WORK_ROOT, { recursive: true, force: true })
+}
+
+main()
