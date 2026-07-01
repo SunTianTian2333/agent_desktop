@@ -16,12 +16,12 @@
  */
 
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
 const APP_ROOT = path.resolve(__dirname, '..')
 const REPO_ROOT = path.resolve(APP_ROOT, '..', '..')
-const WORK_ROOT = path.join(APP_ROOT, 'build', '.agent-payload-work')
 const OUTPUT_ROOT = path.join(APP_ROOT, 'build', 'bundled-agent')
 const STAMP_FILE = path.join(APP_ROOT, 'build', 'install-stamp.json')
 const MANIFEST_SCHEMA_VERSION = 1
@@ -38,6 +38,7 @@ const COPY_SKIP_DIRS = new Set([
   '.ruff_cache',
   '.idea',
   '.cursor',
+  'build',
   'release',
   'dist',
   '.agent-payload-work',
@@ -78,8 +79,18 @@ function venvPythonRelative() {
     : path.join('venv', 'bin', 'python')
 }
 
-function copyRepoToAgentDir(destAgentDir) {
+function createWorkRoot() {
+  // Must live outside REPO_ROOT — staging under apps/desktop/build/ would be
+  // copied into itself when we rsync the checkout (ERR_FS_CP_EINVAL).
+  const workRoot = path.join(os.tmpdir(), `agentos-agent-payload-${process.pid}`)
+  fs.rmSync(workRoot, { recursive: true, force: true })
+  ensureDir(workRoot)
+  return workRoot
+}
+
+function copyRepoToAgentDir(destAgentDir, workRoot) {
   ensureDir(destAgentDir)
+  const workRootResolved = path.resolve(workRoot)
   const entries = fs.readdirSync(REPO_ROOT, { withFileTypes: true })
   for (const entry of entries) {
     const src = path.join(REPO_ROOT, entry.name)
@@ -89,7 +100,15 @@ function copyRepoToAgentDir(destAgentDir) {
     fs.cpSync(src, dest, {
       recursive: true,
       force: true,
-      filter: srcPath => shouldCopyRelative(path.relative(REPO_ROOT, srcPath))
+      filter: srcPath => {
+        const resolved = path.resolve(srcPath)
+        if (resolved === workRootResolved || resolved.startsWith(workRootResolved + path.sep)) {
+          return false
+        }
+        const relToRepo = path.relative(REPO_ROOT, srcPath)
+        if (!relToRepo || relToRepo.startsWith('..')) return false
+        return shouldCopyRelative(relToRepo)
+      }
     })
   }
 }
@@ -231,27 +250,29 @@ function main() {
     throw new Error(`[stage-agent-payload] missing installer script: ${scriptPath}`)
   }
 
-  const hermesHome = path.join(WORK_ROOT, 'hermes-home')
+  const workRoot = createWorkRoot()
+  const hermesHome = path.join(workRoot, 'hermes-home')
   const installDir = path.join(hermesHome, 'hermes-agent')
 
-  fs.rmSync(WORK_ROOT, { recursive: true, force: true })
   fs.rmSync(OUTPUT_ROOT, { recursive: true, force: true })
   ensureDir(hermesHome)
 
-  console.log('[stage-agent-payload] copying source checkout...')
-  copyRepoToAgentDir(installDir)
-  fs.writeFileSync(path.join(installDir, '.install_method'), 'bundled\n', 'utf8')
+  try {
+    console.log('[stage-agent-payload] copying source checkout...')
+    copyRepoToAgentDir(installDir, workRoot)
+    fs.writeFileSync(path.join(installDir, '.install_method'), 'bundled\n', 'utf8')
 
-  for (const stage of BUILD_STAGES) {
-    runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp })
+    for (const stage of BUILD_STAGES) {
+      runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp })
+    }
+
+    verifyStagedPayload(hermesHome, installDir)
+
+    ensureDir(OUTPUT_ROOT)
+    writeOutputManifest(stamp, hermesHome)
+  } finally {
+    fs.rmSync(workRoot, { recursive: true, force: true })
   }
-
-  verifyStagedPayload(hermesHome, installDir)
-
-  ensureDir(OUTPUT_ROOT)
-  writeOutputManifest(stamp, hermesHome)
-
-  fs.rmSync(WORK_ROOT, { recursive: true, force: true })
 }
 
 main()
