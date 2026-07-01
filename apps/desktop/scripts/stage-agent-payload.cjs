@@ -145,6 +145,67 @@ function parseStageJson(stdout) {
   return null
 }
 
+function formatStageFailureOutput(result) {
+  const chunks = []
+  if (result.stdout && result.stdout.trim()) {
+    chunks.push(`stdout:\n${result.stdout.trim()}`)
+  }
+  if (result.stderr && result.stderr.trim()) {
+    chunks.push(`stderr:\n${result.stderr.trim()}`)
+  }
+  return chunks.length ? `\n${chunks.join('\n\n')}` : ''
+}
+
+function bootstrapWindowsManagedUv(hermesHome) {
+  if (process.platform !== 'win32') return
+
+  const binDir = path.join(hermesHome, 'bin')
+  const managedUv = path.join(binDir, 'uv.exe')
+  if (fs.existsSync(managedUv)) {
+    console.log(`[stage-agent-payload] managed uv already present at ${managedUv}`)
+    return
+  }
+
+  ensureDir(binDir)
+
+  const where = spawnSync('where.exe', ['uv'], { encoding: 'utf8', shell: true })
+  if (where.status === 0) {
+    const candidates = where.stdout
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+    for (const src of candidates) {
+      if (!/\\uv\.exe$/i.test(src) || !fs.existsSync(src)) continue
+      fs.copyFileSync(src, managedUv)
+      console.log(`[stage-agent-payload] seeded managed uv from ${src}`)
+      return
+    }
+  }
+
+  console.log('[stage-agent-payload] installing managed uv via astral installer...')
+  const escapedBinDir = binDir.replace(/'/g, "''")
+  const install = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      `$ErrorActionPreference='Stop'; $env:UV_INSTALL_DIR='${escapedBinDir}'; irm https://astral.sh/uv/install.ps1 | iex`
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+
+  if (!fs.existsSync(managedUv)) {
+    throw new Error(
+      `[stage-agent-payload] failed to bootstrap managed uv at ${managedUv}` +
+        formatStageFailureOutput(install)
+    )
+  }
+
+  console.log(`[stage-agent-payload] installed managed uv at ${managedUv}`)
+}
+
 function runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp }) {
   const isWin = process.platform === 'win32'
   let args
@@ -194,7 +255,9 @@ function runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp }) {
   if (result.status !== 0) {
     const json = parseStageJson(result.stdout || '')
     const reason = json?.reason || result.stderr?.trim() || `exit ${result.status}`
-    throw new Error(`[stage-agent-payload] stage '${stage}' failed: ${reason}`)
+    throw new Error(
+      `[stage-agent-payload] stage '${stage}' failed: ${reason}${formatStageFailureOutput(result)}`
+    )
   }
 
   const json = parseStageJson(result.stdout || '')
@@ -291,6 +354,8 @@ function main() {
     copyRepoToAgentDir(installDir, workRoot)
     fs.writeFileSync(path.join(installDir, '.install_method'), 'bundled\n', 'utf8')
 
+    bootstrapWindowsManagedUv(hermesHome)
+
     for (const stage of buildStagesForPlatform()) {
       runInstallStage({ scriptPath, stage, hermesHome, installDir, stamp })
     }
@@ -304,7 +369,7 @@ function main() {
   }
 }
 
-module.exports = { buildStagesForPlatform }
+module.exports = { buildStagesForPlatform, bootstrapWindowsManagedUv }
 
 if (require.main === module) {
   main()
