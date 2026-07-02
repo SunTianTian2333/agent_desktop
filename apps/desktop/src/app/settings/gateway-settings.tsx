@@ -17,8 +17,11 @@ type Mode = 'local' | 'remote'
 type AuthMode = 'oauth' | 'token'
 type ProbeStatus = 'idle' | 'probing' | 'done' | 'error'
 
-const LOCKED_GATEWAY_SETTINGS = true
-const DEFAULT_BFF_URL = 'http://192.168.1.101:5001'
+// const LOCKED_GATEWAY_SETTINGS = true
+const LOCKED_GATEWAY_SETTINGS = false // [agentos] 解锁本地/远程 Gateway 切换，恢复原版 Hermes 连接逻辑
+
+// const DEFAULT_BFF_URL = 'http://192.168.1.101:5001'
+const DEFAULT_BFF_URL = '' // [agentos] 不再默认指向局域网 BFF
 const HOSTED_GATEWAY_SUFFIX = '/desktop/hosted-gateway'
 
 function bffBaseFromRemoteUrl(rawUrl: string) {
@@ -65,12 +68,18 @@ interface GatewaySettingsState {
 
 const EMPTY_STATE: GatewaySettingsState = {
   envOverride: false,
-  mode: 'remote',
+  // mode: 'remote',
+  // remoteAuthMode: 'oauth',
+  // remoteOauthConnected: true,
+  // remoteTokenPreview: null,
+  // remoteTokenSet: false,
+  // remoteUrl: DEFAULT_BFF_URL
+  mode: 'local', // [agentos] 默认本地模式；连 WSL 时在设置里手动切 Remote
   remoteAuthMode: 'oauth',
-  remoteOauthConnected: true,
+  remoteOauthConnected: false,
   remoteTokenPreview: null,
   remoteTokenSet: false,
-  remoteUrl: DEFAULT_BFF_URL
+  remoteUrl: ''
 }
 
 function ModeCard({
@@ -566,7 +575,7 @@ export function GatewaySettings() {
               onChange={event => {
                 setState(current => ({ ...current, remoteUrl: event.target.value }))
               }}
-              placeholder="http://192.168.1.101:5001"
+              placeholder="http://127.0.0.1:9119"
               value={state.remoteUrl}
             />
           }

@@ -58,6 +58,9 @@ The installer handles everything for you (Python 3.11+, a portable Git, ripgrep)
 
 ## Development
 
+> **中文开发/打包指南：** [DEV.zh-CN.md](./DEV.zh-CN.md)  
+> **WSL 本地 dev 完整启动流程（含 web build）：** [DEV.zh-CN.md § WSL 本地开发](./DEV.zh-CN.md#wsl-本地开发推荐启动方式)
+
 Want to hack on the app itself? Install workspace deps from the repo root once, then run the dev server from this directory:
 
 ```bash
@@ -70,9 +73,12 @@ Point the app at a specific source checkout, or sandbox it away from your real c
 
 ```bash
 HERMES_DESKTOP_HERMES_ROOT=/path/to/clone npm run dev
+HERMES_DESKTOP_WEB_DIST=/path/to/clone/hermes_cli/web_dist npm run dev
 HERMES_HOME=/tmp/throwaway npm run dev
 npm run dev:fake-boot   # exercise the startup overlay with deterministic delays
 ```
+
+On WSL, you must build the Hermes web dashboard (`cd web && npm run build` → outputs to `hermes_cli/web_dist/`) and set both `HERMES_DESKTOP_HERMES_ROOT` and `HERMES_DESKTOP_WEB_DIST` before `npm run dev`. See [DEV.zh-CN.md](./DEV.zh-CN.md#wsl-本地开发推荐启动方式).
 
 ### Building installers
 

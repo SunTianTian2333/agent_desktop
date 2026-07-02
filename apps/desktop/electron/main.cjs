@@ -320,8 +320,9 @@ const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 const DESKTOP_AUTH_CONFIG_PATH = path.join(app.getPath('userData'), 'auth.json')
-const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'
+// const DEFAULT_BFF_BASE_URL = 'http://192.168.1.101:5001'
 // const DEFAULT_BFF_BASE_URL = 'http://115.190.254.114:5001'
+const DEFAULT_BFF_BASE_URL = '' // [agentos] 不再默认指向局域网 BFF
 const LOCKED_REMOTE_GATEWAY = null
 const DESKTOP_UPDATE_CONFIG_PATH = path.join(app.getPath('userData'), 'updates.json')
 // active-profile.json records which Hermes profile the desktop launches its
@@ -4882,7 +4883,11 @@ function writeDesktopConnectionConfig(config) {
 }
 
 function hostedGatewayUrlFromBffBase(rawUrl) {
-  const baseUrl = normalizeRemoteBaseUrl(rawUrl || DEFAULT_BFF_BASE_URL)
+  const trimmed = String(rawUrl || DEFAULT_BFF_BASE_URL).trim()
+  if (!trimmed) {
+    return ''
+  }
+  const baseUrl = normalizeRemoteBaseUrl(trimmed)
   const parsed = new URL(baseUrl)
   const pathName = parsed.pathname.replace(/\/+$/, '')
 
@@ -4898,7 +4903,11 @@ function hostedGatewayUrlFromBffBase(rawUrl) {
 }
 
 function bffBaseFromHostedGatewayUrl(rawUrl) {
-  const hostedUrl = normalizeRemoteBaseUrl(rawUrl || DEFAULT_BFF_BASE_URL)
+  const trimmed = String(rawUrl || DEFAULT_BFF_BASE_URL).trim()
+  if (!trimmed) {
+    return ''
+  }
+  const hostedUrl = normalizeRemoteBaseUrl(trimmed)
   const parsed = new URL(hostedUrl)
   parsed.pathname = parsed.pathname.replace(/\/desktop\/hosted-gateway\/?$/, '').replace(/\/+$/, '')
   parsed.search = ''
@@ -4941,7 +4950,7 @@ function readDesktopAuthConfig() {
     // Missing or malformed auth settings mean "not signed in".
   }
 
-  return { bffUrl: DEFAULT_BFF_BASE_URL, manualLoginRequired: false, password: null, username: '' }
+  return { bffUrl: '', manualLoginRequired: false, password: null, username: '' }
 }
 
 function writeDesktopAuthConfig(config) {
@@ -5202,18 +5211,42 @@ async function getDesktopAuthState() {
 
 async function logoutDesktopPasswordAuth() {
   const config = readDesktopAuthConfig()
-  const hostedGatewayUrl = hostedGatewayUrlFromBffBase(configuredDesktopBffBaseUrl())
+  const connectionConfig = readDesktopConnectionConfig()
 
-  await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
+  // [agentos] 直接清理已配置 Remote 网关的 OAuth cookie（WSL dashboard 等），
+  // 不再误拼 /desktop/hosted-gateway BFF 路径。
+  const remoteUrl =
+    connectionConfig.mode === 'remote' && normAuthMode(connectionConfig.remote?.authMode) === 'oauth'
+      ? String(connectionConfig.remote?.url || '').trim()
+      : ''
+  if (remoteUrl) {
+    try {
+      await clearOauthSession(normalizeRemoteBaseUrl(remoteUrl)).catch(() => undefined)
+    } catch {
+      // ignore invalid remote URL
+    }
+  }
+
+  const bffUrl = configuredDesktopBffBaseUrl()
+  if (bffUrl && bffUrl !== remoteUrl) {
+    const hostedGatewayUrl = hostedGatewayUrlFromBffBase(bffUrl)
+    if (hostedGatewayUrl) {
+      await clearOauthSession(hostedGatewayUrl).catch(() => undefined)
+    }
+  }
+
   writeDesktopAuthConfig({
+    bffUrl: config.bffUrl || '',
     manualLoginRequired: true,
     password: config.password,
     username: config.username
   })
-  writeDesktopConnectionConfig({ mode: 'local', remote: {}, profiles: readDesktopConnectionConfig().profiles || {} })
-  await teardownPrimaryBackendAndWait()
+  // [agentos] 恢复原版 Hermes：BFF 账户登出不再重置 connection.json / 本地后端。
+  // 原 fork 逻辑会强制切回 local 并 reload，导致 Remote 配置丢失与重连循环。
+  // writeDesktopConnectionConfig({ mode: 'local', remote: {}, profiles: readDesktopConnectionConfig().profiles || {} })
+  // await teardownPrimaryBackendAndWait()
 
-  return desktopAuthPublicState({ authenticated: false, bffUrl: bffBaseFromHostedGatewayUrl(hostedGatewayUrl) })
+  return desktopAuthPublicState({ authenticated: false })
 }
 
 // Returns the desktop's chosen profile name, or null when unset. "default" is
@@ -5472,6 +5505,26 @@ async function buildRemoteConnection(rawUrl, authMode, token, source) {
 // should run a LOCAL backend. Precedence:
 //   1. explicit per-profile remote override (connection.json `profiles[name]`)
 //   2. global remote (connection.json `mode: 'remote'`)
+// Shared by per-profile and global remote resolution. OAuth remotes authenticate
+// via the login-window cookie jar; token remotes use the saved/static session
+// token (refreshed from the served dashboard index when needed).
+async function resolveRemoteBlockConnection(block, source, profileKey = null) {
+  const authMode = normAuthMode(block.authMode)
+
+  if (authMode === 'oauth') {
+    return buildRemoteConnection(block.url, authMode, null, source)
+  }
+
+  let token = decryptDesktopSecret(block.token)
+  token = await refreshRemoteGatewayToken(block.url, token, {
+    persist: true,
+    profile: profileKey || undefined,
+    source
+  })
+
+  return buildRemoteConnection(block.url, authMode, token, source)
+}
+
 // A null/empty profile resolves the global remote, so legacy callers and the
 // connection test (which pass no profile) are unchanged.
 async function resolveRemoteBackend(profile) {
@@ -5494,21 +5547,16 @@ async function resolveRemoteBackend(profile) {
   // 1. Per-profile override — "a profile with its own remote host".
   const override = profileRemoteOverride(config, profile)
   if (override) {
-    if (override.authMode !== 'oauth') {
-      throw new Error('当前客户端已切换为账号密码登录，不再支持远程 session token。请退出后重新登录。')
-    }
-    return buildRemoteConnection(override.url, override.authMode, null, 'profile')
+    // [agentos] 恢复原版 Hermes：同时支持 oauth 与 token Remote。
+    return resolveRemoteBlockConnection(override, 'profile', connectionScopeKey(profile))
   }
 
   // 2. Global remote.
   if (config.mode !== 'remote') {
     return null
   }
-  const authMode = normAuthMode(config.remote?.authMode)
-  if (authMode !== 'oauth') {
-    throw new Error('当前客户端已切换为账号密码登录，不再支持远程 session token。请退出后重新登录。')
-  }
-  return buildRemoteConnection(config.remote?.url, authMode, null, 'settings')
+
+  return resolveRemoteBlockConnection(config.remote || {}, 'settings')
 }
 
 // A remote profile's sessions live on its remote host's state.db, not on a local
@@ -6426,7 +6474,8 @@ ipcMain.handle('hermes:auth:status', async () => getDesktopAuthState())
 ipcMain.handle('hermes:auth:login', async (_event, payload) => signInWithDesktopPassword(payload))
 ipcMain.handle('hermes:auth:logout', async () => {
   const result = await logoutDesktopPasswordAuth()
-  mainWindow?.reload()
+  // [agentos] 跳过 BFF 登出后的整页重载，避免 Remote 连接被意外打断。
+  // mainWindow?.reload()
   return result
 })
 // Reconnect-after-wake recovery. A REMOTE primary backend has no child process,

@@ -1,11 +1,12 @@
 import { IconLayoutDashboard } from '@tabler/icons-react'
-import { useState } from 'react'
+// import { useState } from 'react'
 
 import { StatusDot } from '@/components/status-dot'
 import { Button } from '@/components/ui/button'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
-import { Activity, AlertCircle, Loader2, LogOut } from '@/lib/icons'
+import { Activity, AlertCircle } from '@/lib/icons'
+// import { Activity, AlertCircle, Loader2, LogOut } from '@/lib/icons'
 import type { RuntimeReadinessResult } from '@/lib/runtime-readiness'
 import { cn } from '@/lib/utils'
 
@@ -18,10 +19,10 @@ interface GatewayMenuPanelProps {
 
 const prettyState = (state: string) => state.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())
 
-export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOpenSystem }: GatewayMenuPanelProps) {
+export function GatewayMenuPanel({ gatewayState, inferenceStatus, onOpenSystem }: GatewayMenuPanelProps) {
   const { t } = useI18n()
   const copy = t.shell.gatewayMenu
-  const [loggingOut, setLoggingOut] = useState(false)
+  // const [loggingOut, setLoggingOut] = useState(false)
   const gatewayOpen = gatewayState === 'open'
   const gatewayConnecting = gatewayState === 'connecting'
   const inferenceReady = gatewayOpen && inferenceStatus?.ready === true
@@ -40,6 +41,8 @@ export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOp
         : copy.checkingInference
     : copy.disconnected
 
+  // [agentos] BFF 账户退出登录逻辑 — 恢复原版 Hermes 后不再需要
+  /*
   const logout = async () => {
     if (loggingOut) {
       return
@@ -54,6 +57,7 @@ export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOp
       setLoggingOut(false)
     }
   }
+  */
 
   return (
     <div className="text-sm">
@@ -89,6 +93,7 @@ export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOp
         <div>{copy.connection(connectionLabel)}</div>
       </div>
 
+      {/* [agentos] BFF 账户退出登录 — 恢复原版 Hermes 后不再需要
       <div className="border-t border-border/50 p-2">
         <Button
           className="w-full justify-start text-muted-foreground hover:text-foreground"
@@ -101,6 +106,7 @@ export function GatewayMenuPanel({ gatewayState, inferenceStatus, onLogout, onOp
           {copy.logout}
         </Button>
       </div>
+      */}
     </div>
   )
 }

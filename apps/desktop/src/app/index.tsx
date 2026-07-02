@@ -1,11 +1,18 @@
-import { useEffect, useState } from 'react'
-
-import { LoginScreen } from '@/components/login-screen'
-import { PageLoader } from '@/components/page-loader'
-import type { DesktopAuthState } from '@/global'
+// import { useEffect, useState } from 'react'
+//
+// import { LoginScreen } from '@/components/login-screen'
+// import { PageLoader } from '@/components/page-loader'
+// import type { DesktopAuthState } from '@/global'
 
 import { DesktopController } from './desktop-controller'
 
+// [agentos] 恢复原版 Hermes：跳过 BFF 账号登录门禁，直接进入桌面。
+// 原 fork 逻辑见下方注释块，需要恢复账户系统时可取消注释。
+export default function App() {
+  return <DesktopController />
+}
+
+/*
 export default function App() {
   const [authState, setAuthState] = useState<DesktopAuthState | null>(null)
   const [checking, setChecking] = useState(true)
@@ -68,3 +75,4 @@ export default function App() {
 
   return <DesktopController onLogout={() => void window.hermesDesktop?.auth?.getStatus().then(setAuthState)} />
 }
+*/

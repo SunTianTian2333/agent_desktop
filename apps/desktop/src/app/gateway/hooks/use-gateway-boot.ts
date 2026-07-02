@@ -158,7 +158,7 @@ export function useGatewayBoot({
       publish(null)
       setSessionsLoading(false)
       callbacksRef.current.onLoginRequired?.()
-      await desktop.auth?.logout?.().catch(() => undefined)
+      // [agentos] 不再调用 BFF auth.logout() — 它会清空 connection.json 并重载窗口。
     }
 
     const attemptReconnect = async () => {
