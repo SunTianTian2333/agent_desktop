@@ -1296,6 +1296,7 @@ export const zhHant = defineLocale({
       unpin: '取消釘選',
       copyId: '複製 ID',
       export: '匯出',
+      clearVisible: '清空目前顯示',
       rename: '重新命名',
       archive: '封存',
       newWindow: '新視窗',

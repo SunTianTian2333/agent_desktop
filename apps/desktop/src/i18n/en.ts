@@ -1213,6 +1213,7 @@ export const en: Translations = {
       unpin: 'Unpin',
       copyId: 'Copy ID',
       export: 'Export',
+      clearVisible: 'Clear visible messages',
       rename: 'Rename',
       archive: 'Archive',
       newWindow: 'New window',

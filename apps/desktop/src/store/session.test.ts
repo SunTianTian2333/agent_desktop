@@ -6,13 +6,20 @@ import {
   $activeSessionId,
   $attentionSessionIds,
   $connection,
+  $clearedVisibleMessageIdsBySession,
   $currentCwd,
+  $messages,
+  $messagesEmpty,
+  $selectedStoredSessionId,
+  $visibleMessages,
   $workingSessionIds,
   applyConfiguredDefaultProjectDir,
+  clearVisibleMessages,
   getRecentlySettledSessionIds,
   mergeSessionPage,
   sessionPinId,
   setCurrentCwd,
+  setMessages,
   setSessionAttention,
   setSessionWorking,
   workspaceCwdForNewSession
@@ -35,6 +42,68 @@ const session = (over: Partial<SessionInfo>): SessionInfo => ({
   title: null,
   tool_call_count: 0,
   ...over
+})
+
+describe('clearVisibleMessages', () => {
+  afterEach(() => {
+    setMessages([])
+    $activeSessionId.set(null)
+    $selectedStoredSessionId.set(null)
+    $clearedVisibleMessageIdsBySession.set({})
+  })
+
+  it('hides the current visible message list without deleting the raw transcript', () => {
+    $selectedStoredSessionId.set('session-1')
+
+    setMessages([
+      {
+        id: 'm1',
+        role: 'user',
+        parts: [{ text: 'hello', type: 'text' }]
+      }
+    ] as never)
+
+    expect($messages.get()).toHaveLength(1)
+    expect($visibleMessages.get()).toHaveLength(1)
+    expect($messagesEmpty.get()).toBe(false)
+
+    clearVisibleMessages()
+
+    expect($messages.get()).toHaveLength(1)
+    expect($visibleMessages.get()).toEqual([])
+    expect($messagesEmpty.get()).toBe(true)
+  })
+
+  it('keeps cleared messages hidden when the full transcript is synced again', () => {
+    $selectedStoredSessionId.set('session-1')
+    const oldMessages = [
+      {
+        id: 'm1',
+        role: 'user',
+        parts: [{ text: 'old prompt', type: 'text' }]
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        parts: [{ text: 'old answer', type: 'text' }]
+      }
+    ] as never
+
+    setMessages(oldMessages)
+    clearVisibleMessages()
+
+    setMessages([
+      ...oldMessages,
+      {
+        id: 'm3',
+        role: 'user',
+        parts: [{ text: 'new prompt', type: 'text' }]
+      }
+    ] as never)
+
+    expect($visibleMessages.get().map(message => message.id)).toEqual(['m3'])
+    expect($messagesEmpty.get()).toBe(false)
+  })
 })
 
 describe('setSessionAttention', () => {

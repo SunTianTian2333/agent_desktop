@@ -30,6 +30,7 @@ interface SessionActions {
   profile?: string
   onPin?: () => void
   onArchive?: () => void
+  onClearVisible?: () => void
   onDelete?: () => void
 }
 
@@ -44,7 +45,16 @@ interface ItemSpec {
   variant?: 'destructive'
 }
 
-function useSessionActions({ sessionId, title, pinned = false, profile, onPin, onArchive, onDelete }: SessionActions) {
+function useSessionActions({
+  sessionId,
+  title,
+  pinned = false,
+  profile,
+  onPin,
+  onArchive,
+  onClearVisible,
+  onDelete
+}: SessionActions) {
   const { t } = useI18n()
   const r = t.sidebar.row
   const [renameOpen, setRenameOpen] = useState(false)
@@ -80,6 +90,15 @@ function useSessionActions({ sessionId, title, pinned = false, profile, onPin, o
       onSelect: () => {
         triggerHaptic('selection')
         void exportSession(sessionId, { profile, title })
+      }
+    },
+    {
+      disabled: !onClearVisible,
+      icon: 'clear-all',
+      label: r.clearVisible,
+      onSelect: () => {
+        triggerHaptic('selection')
+        onClearVisible?.()
       }
     },
     {

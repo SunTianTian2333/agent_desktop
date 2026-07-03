@@ -38,11 +38,12 @@ import {
   $introPersonality,
   $introSeed,
   $lastVisibleMessageIsUser,
-  $messages,
   $messagesEmpty,
+  $visibleMessages,
   $resumeExhaustedSessionId,
   $selectedStoredSessionId,
   $sessions,
+  clearVisibleMessages,
   sessionPinId
 } from '@/store/session'
 import { isSecondaryWindow } from '@/store/windows'
@@ -97,6 +98,7 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
 interface ChatHeaderProps {
   activeSessionId: null | string
   isRoutedSessionView: boolean
+  onClearVisibleMessages: () => void
   onDeleteSelectedSession: () => void
   onToggleSelectedPin: () => void
   selectedSessionId: null | string
@@ -105,6 +107,7 @@ interface ChatHeaderProps {
 function ChatHeader({
   activeSessionId,
   isRoutedSessionView,
+  onClearVisibleMessages,
   onDeleteSelectedSession,
   onToggleSelectedPin,
   selectedSessionId
@@ -144,6 +147,7 @@ function ChatHeader({
       >
         <SessionActionsMenu
           align="start"
+          onClearVisible={onClearVisibleMessages}
           onDelete={selectedSessionId ? onDeleteSelectedSession : undefined}
           onPin={selectedSessionId ? onToggleSelectedPin : undefined}
           pinned={selectedIsPinned}
@@ -198,7 +202,7 @@ function ChatRuntimeBoundary({
   onThreadMessagesChange,
   suppressMessages
 }: ChatRuntimeBoundaryProps) {
-  const storeMessages = useStore($messages)
+  const storeMessages = useStore($visibleMessages)
   const messages = suppressMessages ? NO_MESSAGES : storeMessages
   const runtimeMessageCacheRef = useRef(new WeakMap<ChatMessage, ThreadMessage>())
 
@@ -426,6 +430,7 @@ export function ChatView({
       <ChatHeader
         activeSessionId={activeSessionId}
         isRoutedSessionView={isRoutedSessionView}
+        onClearVisibleMessages={clearVisibleMessages}
         onDeleteSelectedSession={onDeleteSelectedSession}
         onToggleSelectedPin={onToggleSelectedPin}
         selectedSessionId={selectedSessionId}

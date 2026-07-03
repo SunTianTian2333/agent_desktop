@@ -927,6 +927,7 @@ export interface Translations {
       unpin: string
       copyId: string
       export: string
+      clearVisible: string
       rename: string
       archive: string
       newWindow: string

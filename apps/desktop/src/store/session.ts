@@ -213,14 +213,38 @@ export const $workingSessionIds = atom<string[]>([])
 export const $activeSessionId = atom<string | null>(null)
 export const $selectedStoredSessionId = atom<string | null>(null)
 export const $messages = atom<ChatMessage[]>([])
+export const $clearedVisibleMessageIdsBySession = atom<Record<string, string[]>>({})
+
+const visibleMessageSessionId = (selectedSessionId: null | string, activeSessionId: null | string): string =>
+  selectedSessionId || activeSessionId || ''
+
+function visibleMessagesForSession(
+  messages: ChatMessage[],
+  clearedIdsBySession: Record<string, string[]>,
+  sessionId: string
+): ChatMessage[] {
+  const clearedIds = sessionId ? clearedIdsBySession[sessionId] : null
+
+  if (!clearedIds?.length) {
+    return messages
+  }
+
+  const cleared = new Set(clearedIds)
+  return messages.filter(message => !cleared.has(message.id))
+}
 
 // Streaming-stable derivations of $messages. During a token stream the array
 // is replaced ~30×/s; components that only care about coarse facts (is the
 // thread empty? is the tail a user message?) subscribe to these instead of
 // $messages so per-token flushes don't re-render them — nanostores' `computed`
 // only notifies when the derived VALUE changes.
-export const $messagesEmpty = computed($messages, messages => messages.length === 0)
-export const $lastVisibleMessageIsUser = computed($messages, lastVisibleMessageIsUser)
+export const $visibleMessages = computed(
+  [$messages, $clearedVisibleMessageIdsBySession, $selectedStoredSessionId, $activeSessionId],
+  (messages, clearedIdsBySession, selectedSessionId, activeSessionId) =>
+    visibleMessagesForSession(messages, clearedIdsBySession, visibleMessageSessionId(selectedSessionId, activeSessionId))
+)
+export const $messagesEmpty = computed($visibleMessages, messages => messages.length === 0)
+export const $lastVisibleMessageIsUser = computed($visibleMessages, lastVisibleMessageIsUser)
 
 export const $freshDraftReady = atom(false)
 export const $busy = atom(false)
@@ -285,6 +309,24 @@ export const setWorkingSessionIds = (next: Updater<string[]>) => updateAtom($wor
 export const setActiveSessionId = (next: Updater<string | null>) => updateAtom($activeSessionId, next)
 export const setSelectedStoredSessionId = (next: Updater<string | null>) => updateAtom($selectedStoredSessionId, next)
 export const setMessages = (next: Updater<ChatMessage[]>) => updateAtom($messages, next)
+export function clearVisibleMessages(sessionId: null | string = visibleMessageSessionId(
+  $selectedStoredSessionId.get(),
+  $activeSessionId.get()
+)): void {
+  if (!sessionId) {
+    setMessages([])
+    return
+  }
+
+  const currentVisibleMessages = visibleMessagesForSession(
+    $messages.get(),
+    $clearedVisibleMessageIdsBySession.get(),
+    sessionId
+  )
+  const nextCleared = new Set($clearedVisibleMessageIdsBySession.get()[sessionId] ?? [])
+  currentVisibleMessages.forEach(message => nextCleared.add(message.id))
+  $clearedVisibleMessageIdsBySession.set({ ...$clearedVisibleMessageIdsBySession.get(), [sessionId]: [...nextCleared] })
+}
 export const setFreshDraftReady = (next: Updater<boolean>) => updateAtom($freshDraftReady, next)
 export const setResumeFailedSessionId = (next: Updater<string | null>) => updateAtom($resumeFailedSessionId, next)
 export const setResumeExhaustedSessionId = (next: Updater<string | null>) => updateAtom($resumeExhaustedSessionId, next)
